@@ -28,14 +28,18 @@ router.post("/", async (req, res) => {
       title,
       sourceType,
       contentBody,
+      metadata,
       pdfStorageKey,
       totalPages,
+      totalChunks,
     } = req.body as {
       title: string;
       sourceType: "scenario" | "ocr" | "manual" | "pdf";
       contentBody: string;
+      metadata?: Record<string, unknown>;
       pdfStorageKey?: string;
       totalPages?: number;
+      totalChunks?: number;
     };
 
     const [item] = await db
@@ -45,9 +49,12 @@ router.post("/", async (req, res) => {
         title,
         sourceType,
         contentBody,
+        metadata: metadata ?? null,
         progressPercentage: 0,
         chunkIndex: 0,
-        totalChunks: 0,
+        totalChunks: totalChunks ?? 0,
+        completedBlocks: [],
+        isCompleted: false,
         pdfStorageKey,
         totalPages,
       })
@@ -63,20 +70,27 @@ router.post("/", async (req, res) => {
 router.put("/:id/progress", async (req, res) => {
   try {
     const { id } = req.params;
-    const { progressPercentage, chunkIndex, lastPageRead } = req.body as {
+    const { progressPercentage, chunkIndex, lastPageRead, completedBlocks, isCompleted } = req.body as {
       progressPercentage: number;
       chunkIndex?: number;
       lastPageRead?: number;
+      completedBlocks?: number[];
+      isCompleted?: boolean;
     };
+
+    const updateData: Partial<typeof libraryItemsTable.$inferInsert> = {
+      progressPercentage,
+      chunkIndex: chunkIndex ?? 0,
+      lastAccessedAt: new Date(),
+    };
+
+    if (lastPageRead !== undefined) updateData.lastPageRead = lastPageRead;
+    if (completedBlocks !== undefined) updateData.completedBlocks = completedBlocks;
+    if (isCompleted !== undefined) updateData.isCompleted = isCompleted;
 
     const [item] = await db
       .update(libraryItemsTable)
-      .set({
-        progressPercentage,
-        chunkIndex: chunkIndex ?? 0,
-        lastPageRead,
-        lastAccessedAt: new Date(),
-      })
+      .set(updateData)
       .where(
         and(
           eq(libraryItemsTable.id, id),

@@ -10,9 +10,12 @@ export interface LibraryItem {
   title: string;
   sourceType: SourceType;
   contentBody: string;
+  metadata?: Record<string, unknown> | null;
   progressPercentage: number;
   chunkIndex: number;
   totalChunks: number;
+  completedBlocks: number[];
+  isCompleted: boolean;
   pdfStorageKey?: string;
   lastPageRead?: number;
   totalPages?: number;
@@ -48,7 +51,15 @@ export function useLibraryApi() {
   useEffect(() => { load(); }, [load]);
 
   const addItem = useCallback(
-    async (item: Omit<LibraryItem, "id" | "createdAt" | "lastAccessedAt" | "chunkIndex" | "totalChunks" | "progressPercentage">) => {
+    async (item: {
+      title: string;
+      sourceType: SourceType;
+      contentBody: string;
+      metadata?: Record<string, unknown>;
+      pdfStorageKey?: string;
+      totalPages?: number;
+      totalChunks?: number;
+    }) => {
       const resp = await fetch(`${API_BASE}/library`, {
         method: "POST",
         headers: headers(),
@@ -63,15 +74,25 @@ export function useLibraryApi() {
   );
 
   const updateProgress = useCallback(
-    async (id: string, progressPercentage: number, chunkIndex?: number, lastPageRead?: number) => {
+    async (
+      id: string,
+      progressPercentage: number,
+      options?: {
+        chunkIndex?: number;
+        lastPageRead?: number;
+        completedBlocks?: number[];
+        isCompleted?: boolean;
+      }
+    ) => {
       const resp = await fetch(`${API_BASE}/library/${id}/progress`, {
         method: "PUT",
         headers: headers(),
-        body: JSON.stringify({ progressPercentage, chunkIndex, lastPageRead }),
+        body: JSON.stringify({ progressPercentage, ...options }),
       });
       if (resp.ok) {
         const updated: LibraryItem = await resp.json();
         setItems((prev) => prev.map((i) => (i.id === id ? updated : i)));
+        return updated;
       }
     },
     [headers]

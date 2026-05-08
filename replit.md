@@ -34,8 +34,9 @@ A mobile accent training app that transforms your recorded voice into a native A
 - `artifacts/mobile/app/vault.tsx` — Personal Vault (paste/type text)
 - `artifacts/mobile/app/pdf-vault.tsx` — PDF Vault (upload + page picker)
 - `artifacts/mobile/app/training.tsx` — Training Studio + Mirror Dashboard + Merge & Finish
-- `artifacts/mobile/hooks/useAuth.tsx` — AuthContext (JWT in SecureStore)
-- `artifacts/mobile/hooks/useLibraryApi.ts` — Library CRUD via API (DB-backed)
+- `artifacts/mobile/hooks/useAuth.tsx` — AuthContext (JWT in SecureStore, includes updateProfile)
+- `artifacts/mobile/hooks/useLibraryApi.ts` — Library CRUD via API (DB-backed, completedBlocks + isCompleted)
+- `artifacts/mobile/hooks/useAudioAssets.ts` — Audio asset CRUD (save/load/delete merged sessions)
 - `artifacts/mobile/constants/scenarios.ts` — All 60 scenario scripts (field: `text`)
 - `artifacts/mobile/constants/colors.ts` — Design tokens (dark luxury theme)
 - `artifacts/mobile/metro.config.js` — Patched to exclude GCS temp dirs from Metro watcher
@@ -51,9 +52,10 @@ A mobile accent training app that transforms your recorded voice into a native A
 - `artifacts/api-server/src/lib/jwt.ts` — signToken / verifyToken helpers
 
 ### Database schema
-- `lib/db/src/schema/users.ts` — users table (id, email, passwordHash, displayName)
-- `lib/db/src/schema/library.ts` — library_items table (userId FK, sourceType enum, progress, PDF fields)
+- `lib/db/src/schema/users.ts` — users table (id, email, passwordHash, displayName, elevenLabsVoiceId, nativeAccent)
+- `lib/db/src/schema/library.ts` — library_items table (userId FK, sourceType enum, metadata JSON, progress, completedBlocks[], isCompleted, PDF fields)
 - `lib/db/src/schema/audio_chunks.ts` — audio_chunks table (libraryItemId FK, storageKey)
+- `lib/db/src/schema/audio_assets.ts` — audio_assets table (sourceId FK, originalAudioUrl, proAudioUrl, durationMs, performanceScore)
 
 ## Architecture decisions
 
@@ -101,6 +103,10 @@ A mobile accent training app that transforms your recorded voice into a native A
 | POST | /api/merge/audio | JWT | Merge audio chunks |
 | POST | /api/ocr/extract | — | Gemini OCR |
 | GET | /api/healthz | — | Health check |
+| PUT | /api/auth/profile | JWT | Update displayName / voice ID / accent |
+| GET | /api/audio-assets/:sourceId | JWT | List saved sessions for a library item |
+| POST | /api/audio-assets | JWT | Save merged audio session |
+| DELETE | /api/audio-assets/:id | JWT | Delete a saved session |
 
 ## Gotchas
 

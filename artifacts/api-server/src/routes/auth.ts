@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import bcrypt from "bcryptjs";
 import { db } from "@workspace/db";
-import { usersTable } from "@workspace/db/schema";
+import { usersTable, updateProfileSchema } from "@workspace/db/schema";
 import { eq } from "drizzle-orm";
 import { signToken } from "../lib/jwt";
 import { requireAuth } from "../middlewares/auth";
@@ -47,7 +47,13 @@ router.post("/register", async (req, res) => {
     const token = signToken({ userId: user.id, email: user.email });
     res.status(201).json({
       token,
-      user: { id: user.id, email: user.email, displayName: user.displayName },
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        elevenLabsVoiceId: user.elevenLabsVoiceId,
+        nativeAccent: user.nativeAccent,
+      },
     });
   } catch (err) {
     req.log.error({ err }, "Register error");
@@ -84,7 +90,13 @@ router.post("/login", async (req, res) => {
     const token = signToken({ userId: user.id, email: user.email });
     res.json({
       token,
-      user: { id: user.id, email: user.email, displayName: user.displayName },
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        elevenLabsVoiceId: user.elevenLabsVoiceId,
+        nativeAccent: user.nativeAccent,
+      },
     });
   } catch (err) {
     req.log.error({ err }, "Login error");
@@ -105,10 +117,50 @@ router.get("/me", requireAuth, async (req, res) => {
       return;
     }
 
-    res.json({ id: user.id, email: user.email, displayName: user.displayName });
+    res.json({
+      id: user.id,
+      email: user.email,
+      displayName: user.displayName,
+      elevenLabsVoiceId: user.elevenLabsVoiceId,
+      nativeAccent: user.nativeAccent,
+    });
   } catch (err) {
     req.log.error({ err }, "Get me error");
     res.status(500).json({ error: "Failed to fetch user" });
+  }
+});
+
+router.put("/profile", requireAuth, async (req, res) => {
+  try {
+    const parsed = updateProfileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Invalid profile data" });
+      return;
+    }
+
+    const updates: Partial<typeof usersTable.$inferInsert> = {
+      updatedAt: new Date(),
+    };
+    if (parsed.data.displayName !== undefined) updates.displayName = parsed.data.displayName;
+    if (parsed.data.elevenLabsVoiceId !== undefined) updates.elevenLabsVoiceId = parsed.data.elevenLabsVoiceId;
+    if (parsed.data.nativeAccent !== undefined) updates.nativeAccent = parsed.data.nativeAccent;
+
+    const [user] = await db
+      .update(usersTable)
+      .set(updates)
+      .where(eq(usersTable.id, req.user!.userId))
+      .returning();
+
+    res.json({
+      id: user.id,
+      email: user.email,
+      displayName: user.displayName,
+      elevenLabsVoiceId: user.elevenLabsVoiceId,
+      nativeAccent: user.nativeAccent,
+    });
+  } catch (err) {
+    req.log.error({ err }, "Profile update error");
+    res.status(500).json({ error: "Failed to update profile" });
   }
 });
 

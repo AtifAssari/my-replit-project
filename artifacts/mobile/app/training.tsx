@@ -199,7 +199,7 @@ export default function TrainingScreen() {
         });
         setLibraryId(item.id);
       } else if (libraryId) {
-        await updateProgress(libraryId, progress, chunkIndex);
+        await updateProgress(libraryId, progress, { chunkIndex });
       }
     } catch (err) {
       Alert.alert("Processing Failed", "Could not process your audio. Please try again.");

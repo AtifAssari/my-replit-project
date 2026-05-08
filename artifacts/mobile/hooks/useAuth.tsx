@@ -15,6 +15,8 @@ export interface AuthUser {
   id: string;
   email: string;
   displayName: string;
+  elevenLabsVoiceId?: string | null;
+  nativeAccent: string;
 }
 
 interface AuthContextValue {
@@ -24,6 +26,7 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string, displayName: string) => Promise<void>;
   logout: () => Promise<void>;
+  updateProfile: (fields: Partial<Pick<AuthUser, "displayName" | "elevenLabsVoiceId" | "nativeAccent">>) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -89,8 +92,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }, []);
 
+  const updateProfile = useCallback(
+    async (fields: Partial<Pick<AuthUser, "displayName" | "elevenLabsVoiceId" | "nativeAccent">>) => {
+      if (!token) return;
+      const resp = await fetch(`${API_BASE}/auth/profile`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(fields),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || "Profile update failed");
+      setUser(data);
+    },
+    [token]
+  );
+
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, register, logout }}>
+    <AuthContext.Provider value={{ user, token, loading, login, register, logout, updateProfile }}>
       {children}
     </AuthContext.Provider>
   );

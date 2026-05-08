@@ -5,6 +5,8 @@ import {
   uuid,
   integer,
   pgEnum,
+  boolean,
+  jsonb,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
@@ -25,9 +27,12 @@ export const libraryItemsTable = pgTable("library_items", {
   title: text("title").notNull(),
   sourceType: sourceTypeEnum("source_type").notNull(),
   contentBody: text("content_body").notNull(),
+  metadata: jsonb("metadata"),
   progressPercentage: integer("progress_percentage").default(0).notNull(),
   chunkIndex: integer("chunk_index").default(0).notNull(),
   totalChunks: integer("total_chunks").default(0).notNull(),
+  completedBlocks: integer("completed_blocks").array().default([]).notNull(),
+  isCompleted: boolean("is_completed").default(false).notNull(),
   pdfStorageKey: text("pdf_storage_key"),
   lastPageRead: integer("last_page_read").default(1),
   totalPages: integer("total_pages"),
