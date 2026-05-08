@@ -19,6 +19,7 @@ import { useColors } from "@/hooks/useColors";
 import { useAuth } from "@/hooks/useAuth";
 import { useLibraryApi } from "@/hooks/useLibraryApi";
 import { chunkText } from "@/hooks/useChunker";
+import { audioManager } from "@/hooks/audioManager";
 import { ThemedText } from "@/components/ui/ThemedText";
 import { ThemedView } from "@/components/ui/ThemedView";
 import { GlowButton } from "@/components/ui/GlowButton";
@@ -59,7 +60,7 @@ type Stage = "idle" | "recording" | "processing" | "done";
 export default function TrainingScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const params = useLocalSearchParams<{
     text: string;
     title: string;
@@ -103,10 +104,15 @@ export default function TrainingScreen() {
   const proAudioUris = useRef<string[]>([]);
 
   const recordingRef = useRef<Audio.Recording | null>(null);
-  const originalSoundRef = useRef<Audio.Sound | null>(null);
-  const proSoundRef = useRef<Audio.Sound | null>(null);
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
+
+  // Stop all audio when screen unmounts or user navigates away
+  useEffect(() => {
+    return () => {
+      audioManager.stopAll();
+    };
+  }, []);
 
   const currentChunk = chunks[chunkIndex] ?? "";
   const isLastChunk = chunkIndex >= chunks.length - 1;
@@ -144,6 +150,11 @@ export default function TrainingScreen() {
       return;
     }
     try {
+      // Stop any playing audio before recording
+      await audioManager.stopAll();
+      setPlayingOriginal(false);
+      setPlayingPro(false);
+
       await Audio.setAudioModeAsync({
         allowsRecordingIOS: true,
         playsInSilentModeIOS: true,
@@ -222,29 +233,30 @@ export default function TrainingScreen() {
 
   const playSound = async (uri: string, isOriginal: boolean) => {
     try {
-      const ref = isOriginal ? originalSoundRef : proSoundRef;
       const setPlaying = isOriginal ? setPlayingOriginal : setPlayingPro;
+      const clearOther = isOriginal ? setPlayingPro : setPlayingOriginal;
 
-      if (ref.current) {
-        await ref.current.unloadAsync();
-        ref.current = null;
-      }
-
-      const { sound } = await Audio.Sound.createAsync(
-        { uri },
-        { shouldPlay: true }
-      );
-      ref.current = sound;
+      // Stop anything currently playing (including the other track)
+      clearOther(false);
       setPlaying(true);
-      sound.setOnPlaybackStatusUpdate((status) => {
-        if (status.isLoaded && status.didJustFinish) setPlaying(false);
+
+      await audioManager.play(uri, {
+        onFinish: () => setPlaying(false),
+        onStop: () => setPlaying(false),
       });
     } catch {
       Alert.alert("Playback error", "Could not play audio.");
+      setPlayingOriginal(false);
+      setPlayingPro(false);
     }
   };
 
   const nextChunk = useCallback(() => {
+    // Always stop audio before moving to next chunk
+    audioManager.stopAll();
+    setPlayingOriginal(false);
+    setPlayingPro(false);
+
     if (isLastChunk) {
       router.back();
       return;
@@ -324,8 +336,23 @@ export default function TrainingScreen() {
     }
   }, [token]);
 
+  const hasVoiceClone = !!user?.elevenLabsVoiceId;
+
   return (
     <ThemedView style={[styles.root, { paddingTop: insets.top }]}>
+      {/* Voice Clone hint banner */}
+      {!hasVoiceClone && (
+        <TouchableOpacity
+          onPress={() => router.push("/voice-clone")}
+          style={[styles.cloneBanner, { backgroundColor: colors.accent + "18", borderColor: colors.accent + "44" }]}
+        >
+          <ThemedText variant="caption" style={{ color: colors.accent as string, flex: 1 }}>
+            🎤 Clone your voice for accent correction that sounds like <ThemedText variant="caption" weight="bold" style={{ color: colors.accent as string }}>you</ThemedText> — tap to set up
+          </ThemedText>
+          <Feather name="chevron-right" size={14} color={colors.accent as string} />
+        </TouchableOpacity>
+      )}
+
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
@@ -592,4 +619,12 @@ const styles = StyleSheet.create({
   playCard: { flex: 1, padding: 16, alignItems: "center" },
   actionRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   quickMerge: { alignItems: "center", paddingTop: 16 },
+  cloneBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    gap: 8,
+  },
 });

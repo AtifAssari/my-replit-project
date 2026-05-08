@@ -84,7 +84,18 @@ export default function ScannerScreen() {
         throw new Error(err.error || "OCR failed");
       }
       const data = await resp.json();
+      if (data.warning) {
+        Alert.alert(
+          "Low Confidence",
+          data.warning + "\n\nYou can manually type the text below if needed.",
+          [{ text: "OK" }]
+        );
+      }
       setExtractedText(data.text || "");
+      if (!data.text) {
+        // Allow manual entry even if OCR found nothing
+        setExtractedText(" ");
+      }
     } catch (err: any) {
       Alert.alert("Error", err.message || "Failed to extract text. Please try again.");
     } finally {

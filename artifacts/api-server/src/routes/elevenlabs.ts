@@ -39,12 +39,15 @@ router.post("/speech-to-speech", requireAuth, upload.single("audio"), async (req
     const blob = new Blob([new Uint8Array(audioBuffer)], { type: req.file?.mimetype || "audio/wav" });
     formData.append("audio", blob, req.file?.originalname || "recording.wav");
     formData.append("model_id", "eleven_english_sts_v2");
+    // High similarity_boost keeps voice close to the cloned voice
+    // Low stability allows natural variation (more expressive)
+    // style=0 reduces stylization to focus on natural accent correction
     formData.append(
       "voice_settings",
       JSON.stringify({
-        stability: 0.5,
-        similarity_boost: 0.85,
-        style: 0.2,
+        stability: 0.35,
+        similarity_boost: 0.95,
+        style: 0.0,
         use_speaker_boost: true,
       })
     );
