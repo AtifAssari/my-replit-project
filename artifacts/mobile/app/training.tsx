@@ -84,6 +84,21 @@ export default function TrainingScreen() {
   const [libraryId, setLibraryId] = useState<string | undefined>(params.libraryId);
   const [merging, setMerging] = useState(false);
 
+  // Save to library immediately on mount so item always appears in library
+  useEffect(() => {
+    if (!params.libraryId && rawText && token) {
+      addItem({
+        title,
+        sourceType: (params.sourceType as any) ?? "scenario",
+        contentBody: rawText,
+        totalChunks: chunks.length,
+      })
+        .then((item) => setLibraryId(item.id))
+        .catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Collect all pro audio URIs for merge-and-finish
   const proAudioUris = useRef<string[]>([]);
 
@@ -195,15 +210,8 @@ export default function TrainingScreen() {
       setStage("done");
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-      // Save/update library
-      if (!libraryId && rawText) {
-        const item = await addItem({
-          title,
-          sourceType: (params.sourceType as any) ?? "scenario",
-          contentBody: rawText,
-        });
-        setLibraryId(item.id);
-      } else if (libraryId) {
+      // Update progress (item already saved on mount)
+      if (libraryId) {
         await updateProgress(libraryId, progress, { chunkIndex });
       }
     } catch (err) {

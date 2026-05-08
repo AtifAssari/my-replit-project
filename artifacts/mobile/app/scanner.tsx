@@ -15,7 +15,6 @@ import { router } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import { Feather } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
-import { useLibraryApi } from "@/hooks/useLibraryApi";
 import { ThemedText } from "@/components/ui/ThemedText";
 import { ThemedView } from "@/components/ui/ThemedView";
 import { GlowButton } from "@/components/ui/GlowButton";
@@ -25,13 +24,11 @@ const API_BASE = `https://${process.env.EXPO_PUBLIC_DOMAIN}/api`;
 export default function ScannerScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { addItem } = useLibraryApi();
 
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [imageMime, setImageMime] = useState<string>("image/jpeg");
   const [extractedText, setExtractedText] = useState("");
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
 
   const pickImage = async (fromCamera: boolean) => {
     const perm = fromCamera
@@ -95,31 +92,18 @@ export default function ScannerScreen() {
     }
   };
 
-  const saveAndTrain = async () => {
+  const startTraining = () => {
     if (!extractedText.trim()) return;
-    setSaving(true);
-    try {
-      const today = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" });
-      const item = await addItem({
+    const today = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    router.replace({
+      pathname: "/training",
+      params: {
+        text: extractedText.trim(),
         title: `Scanned Text — ${today}`,
         sourceType: "ocr",
-        contentBody: extractedText.trim(),
-      });
-      router.replace({
-        pathname: "/training",
-        params: {
-          text: item.contentBody,
-          title: item.title,
-          sourceType: "ocr",
-          libraryId: item.id,
-          progress: "0",
-        },
-      });
-    } catch {
-      Alert.alert("Error", "Failed to save. Please try again.");
-    } finally {
-      setSaving(false);
-    }
+        progress: "0",
+      },
+    });
   };
 
   return (
@@ -229,11 +213,10 @@ export default function ScannerScreen() {
               ]}
             />
             <GlowButton
-              label="Save & Train"
+              label="Start Training"
               icon="🎙️"
               variant="accent"
-              loading={saving}
-              onPress={saveAndTrain}
+              onPress={startTraining}
               fullWidth
               size="lg"
               style={{ marginTop: 16 }}
