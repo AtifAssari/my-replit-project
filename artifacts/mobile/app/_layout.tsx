@@ -22,8 +22,12 @@ const queryClient = new QueryClient();
 
 function RootLayoutNav() {
   return (
-    <Stack screenOptions={{ headerBackTitle: "Back" }}>
+    <Stack screenOptions={{ headerShown: false, animation: "fade" }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="scenarios" options={{ headerShown: false }} />
+      <Stack.Screen name="scanner" options={{ headerShown: false }} />
+      <Stack.Screen name="vault" options={{ headerShown: false }} />
+      <Stack.Screen name="training" options={{ headerShown: false }} />
     </Stack>
   );
 }

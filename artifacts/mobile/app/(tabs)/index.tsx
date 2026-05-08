@@ -1,28 +1,176 @@
-import { StyleSheet, Text, View } from "react-native";
+import React from "react";
+import {
+  ScrollView,
+  View,
+  StyleSheet,
+  TouchableOpacity,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { router } from "expo-router";
+import { LinearGradient } from "expo-linear-gradient";
+import { useColors } from "@/hooks/useColors";
+import { useLibrary } from "@/hooks/useLibrary";
+import { ThemedText } from "@/components/ui/ThemedText";
+import { ThemedView } from "@/components/ui/ThemedView";
+import { PillarCard } from "@/components/ui/PillarCard";
 
-export default function TabOneScreen() {
+export default function HomeScreen() {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const { getLastAccessed } = useLibrary();
+  const lastItem = getLastAccessed();
+
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Replit Agent is building...</Text>
-      <Text style={styles.text}>Your app will appear here once it's ready.</Text>
-    </View>
+    <ThemedView style={[styles.root, { paddingTop: insets.top }]}>
+      <ScrollView
+        contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 80 }]}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Header */}
+        <View style={styles.header}>
+          <View>
+            <ThemedText
+              variant="caption"
+              weight="medium"
+              style={{ color: colors.primary, letterSpacing: 2, textTransform: "uppercase" }}
+            >
+              ProNounce
+            </ThemedText>
+            <ThemedText variant="title" weight="bold" style={{ marginTop: 4 }}>
+              Your Voice.{"\n"}
+              <ThemedText variant="title" weight="bold" style={{ color: colors.primary }}>
+                Perfected.
+              </ThemedText>
+            </ThemedText>
+          </View>
+          <View
+            style={[
+              styles.badge,
+              { backgroundColor: colors.primary + "22", borderRadius: 20 },
+            ]}
+          >
+            <ThemedText style={{ fontSize: 28 }}>🎙️</ThemedText>
+          </View>
+        </View>
+
+        {/* Continue Learning Banner */}
+        {lastItem && (
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() =>
+              router.push({
+                pathname: "/training",
+                params: {
+                  text: lastItem.contentBody,
+                  title: lastItem.title,
+                  sourceType: lastItem.sourceType,
+                  libraryId: lastItem.id,
+                  progress: String(lastItem.progressPercentage),
+                },
+              })
+            }
+          >
+            <LinearGradient
+              colors={[colors.primary + "33", colors.primary + "11"]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={[
+                styles.continueBanner,
+                { borderRadius: colors.radius + 4, borderColor: colors.primary + "44", borderWidth: 1 },
+              ]}
+            >
+              <View style={styles.continueLeft}>
+                <ThemedText variant="caption" style={{ color: colors.primary, letterSpacing: 1, textTransform: "uppercase" }}>
+                  Continue Learning
+                </ThemedText>
+                <ThemedText weight="semibold" style={{ marginTop: 4 }} numberOfLines={1}>
+                  {lastItem.title}
+                </ThemedText>
+                <ThemedText variant="caption" style={{ color: colors.mutedForeground, marginTop: 4 }}>
+                  {lastItem.progressPercentage}% complete
+                </ThemedText>
+              </View>
+              <ThemedText style={{ fontSize: 24 }}>▶</ThemedText>
+            </LinearGradient>
+          </TouchableOpacity>
+        )}
+
+        {/* Section Title */}
+        <ThemedText
+          variant="caption"
+          weight="medium"
+          style={[styles.sectionLabel, { color: colors.mutedForeground, letterSpacing: 1.5, textTransform: "uppercase" }]}
+        >
+          Training Sources
+        </ThemedText>
+
+        {/* 3 Pillars */}
+        <PillarCard
+          icon="📖"
+          title="Daily Tutor"
+          subtitle="60 real-life scenarios to master"
+          accentColor={colors.primary}
+          onPress={() => router.push("/scenarios")}
+        />
+        <PillarCard
+          icon="📷"
+          title="Vision Scanner"
+          subtitle="Photograph any text and train from it"
+          accentColor="#A855F7"
+          onPress={() => router.push("/scanner")}
+        />
+        <PillarCard
+          icon="✍️"
+          title="Personal Vault"
+          subtitle="Paste text or enter manually"
+          accentColor={colors.accent as string}
+          onPress={() => router.push("/vault")}
+        />
+
+        {/* Stats row */}
+        <View style={[styles.statsRow, { marginTop: 8 }]}>
+          <View style={[styles.statCard, { backgroundColor: colors.card, borderRadius: colors.radius, borderColor: colors.border, borderWidth: 1 }]}>
+            <ThemedText variant="title" weight="bold" style={{ color: colors.primary }}>60</ThemedText>
+            <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>Scenarios</ThemedText>
+          </View>
+          <View style={[styles.statCard, { backgroundColor: colors.card, borderRadius: colors.radius, borderColor: colors.border, borderWidth: 1 }]}>
+            <ThemedText variant="title" weight="bold" style={{ color: colors.accent as string }}>S2S</ThemedText>
+            <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>ElevenLabs AI</ThemedText>
+          </View>
+          <View style={[styles.statCard, { backgroundColor: colors.card, borderRadius: colors.radius, borderColor: colors.border, borderWidth: 1 }]}>
+            <ThemedText variant="title" weight="bold" style={{ color: "#A855F7" }}>OCR</ThemedText>
+            <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>Gemini Vision</ThemedText>
+          </View>
+        </View>
+      </ScrollView>
+    </ThemedView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  root: { flex: 1 },
+  scroll: { paddingHorizontal: 20, paddingTop: 16 },
+  header: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    marginBottom: 24,
+  },
+  badge: { width: 56, height: 56, alignItems: "center", justifyContent: "center" },
+  continueBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 18,
+    marginBottom: 24,
+    gap: 12,
+  },
+  continueLeft: { flex: 1 },
+  sectionLabel: { marginBottom: 14 },
+  statsRow: { flexDirection: "row", gap: 10 },
+  statCard: {
     flex: 1,
     alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: "bold",
-  },
-  text: {
-    fontSize: 16,
-    textAlign: "center",
-    paddingHorizontal: 20,
+    paddingVertical: 16,
+    gap: 4,
   },
 });
