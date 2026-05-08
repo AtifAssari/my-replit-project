@@ -45,7 +45,40 @@ export default function LibraryScreen() {
 
   const handleOpen = (item: LibraryItem) => {
     if (item.sourceType === "pdf") {
-      router.push("/pdf-vault");
+      const currentPage = item.lastPageRead ?? 1;
+      const total = item.totalPages ?? 1;
+      if (currentPage > total) {
+        Alert.alert(
+          "Book Complete",
+          `You've finished all ${total} pages of "${item.title}". Would you like to restart from page 1?`,
+          [
+            { text: "Cancel", style: "cancel" },
+            {
+              text: "Restart",
+              onPress: () =>
+                router.push({
+                  pathname: "/pdf-vault",
+                  params: {
+                    libraryId: item.id,
+                    lastPageRead: "1",
+                    totalPages: String(total),
+                    pdfTitle: item.title,
+                  },
+                }),
+            },
+          ]
+        );
+        return;
+      }
+      router.push({
+        pathname: "/pdf-vault",
+        params: {
+          libraryId: item.id,
+          lastPageRead: String(currentPage),
+          totalPages: String(total),
+          pdfTitle: item.title,
+        },
+      });
       return;
     }
     router.push({
@@ -152,6 +185,10 @@ export default function LibraryScreen() {
             month: "short",
             day: "numeric",
           });
+          const isPdf = item.sourceType === "pdf";
+          const currentPage = item.lastPageRead ?? 1;
+          const totalPages = item.totalPages ?? 1;
+          const isBookDone = isPdf && currentPage > totalPages;
 
           return (
             <TouchableOpacity
@@ -179,6 +216,8 @@ export default function LibraryScreen() {
                     style={{ color: meta.color, textTransform: "uppercase", letterSpacing: 1 }}
                   >
                     {meta.label}
+                    {isPdf && !isBookDone && ` · Page ${currentPage}/${totalPages}`}
+                    {isPdf && isBookDone && " · Complete ✓"}
                   </ThemedText>
                   <ThemedText weight="semibold" numberOfLines={1} style={{ marginTop: 2 }}>
                     {item.title}
@@ -195,8 +234,10 @@ export default function LibraryScreen() {
                   style={[
                     styles.progressFill,
                     {
-                      backgroundColor: meta.color,
-                      width: `${item.progressPercentage}%` as any,
+                      backgroundColor: isBookDone ? colors.primary : meta.color,
+                      width: isPdf
+                        ? `${Math.min(100, ((currentPage - 1) / Math.max(1, totalPages)) * 100)}%` as any
+                        : `${item.progressPercentage}%` as any,
                       borderRadius: 4,
                     },
                   ]}
@@ -205,10 +246,11 @@ export default function LibraryScreen() {
 
               <View style={styles.cardBottom}>
                 <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>
-                  {item.progressPercentage}% complete
-                  {item.sourceType === "pdf" && item.totalPages
-                    ? ` · pg ${item.lastPageRead ?? 1}/${item.totalPages}`
-                    : ""}
+                  {isPdf
+                    ? isBookDone
+                      ? "All pages done — tap to restart"
+                      : `Tap to train page ${currentPage}`
+                    : `${item.progressPercentage}% complete`}
                 </ThemedText>
                 <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>
                   {date}

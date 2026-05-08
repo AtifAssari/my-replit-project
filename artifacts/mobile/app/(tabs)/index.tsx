@@ -112,7 +112,7 @@ export default function HomeScreen() {
         <PillarCard
           icon="📖"
           title="Daily Tutor"
-          subtitle="60 real-life scenarios to master"
+          subtitle="150 real-life scenarios across 10 categories"
           accentColor={colors.primary}
           onPress={() => router.push("/scenarios")}
         />
@@ -141,7 +141,7 @@ export default function HomeScreen() {
         {/* Stats row */}
         <View style={[styles.statsRow, { marginTop: 8 }]}>
           <View style={[styles.statCard, { backgroundColor: colors.card, borderRadius: colors.radius, borderColor: colors.border, borderWidth: 1 }]}>
-            <ThemedText variant="title" weight="bold" style={{ color: colors.primary }}>60</ThemedText>
+            <ThemedText variant="title" weight="bold" style={{ color: colors.primary }}>150</ThemedText>
             <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>Scenarios</ThemedText>
           </View>
           <View style={[styles.statCard, { backgroundColor: colors.card, borderRadius: colors.radius, borderColor: colors.border, borderWidth: 1 }]}>

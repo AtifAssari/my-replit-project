@@ -1,15 +1,14 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   ScrollView,
   StyleSheet,
   TouchableOpacity,
   Alert,
-  TextInput,
   ActivityIndicator,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import { Feather } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
@@ -21,21 +20,99 @@ import { GlowButton } from "@/components/ui/GlowButton";
 
 const API_BASE = `https://${process.env.EXPO_PUBLIC_DOMAIN}/api`;
 
-type Stage = "pick" | "uploading" | "page-picker" | "extracting";
+type Stage = "pick" | "uploading" | "auto-extracting" | "done-upload" | "extracting";
 
 export default function PdfVaultScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { token } = useAuth();
-  const { reload } = useLibraryApi();
+  const { reload, updateProgress } = useLibraryApi();
 
-  const [stage, setStage] = useState<Stage>("pick");
-  const [pdfName, setPdfName] = useState("");
-  const [totalPages, setTotalPages] = useState(1);
-  const [libraryItemId, setLibraryItemId] = useState<string | null>(null);
-  const [lastPageRead, setLastPageRead] = useState(1);
-  const [pageInput, setPageInput] = useState("1");
-  const [extractedText, setExtractedText] = useState("");
+  // Params passed from library when opening an existing PDF item
+  const params = useLocalSearchParams<{
+    libraryId?: string;
+    lastPageRead?: string;
+    totalPages?: string;
+    pdfTitle?: string;
+  }>();
+
+  const fromLibrary = !!params.libraryId;
+  const libraryItemId = params.libraryId ?? null;
+  const initialPage = parseInt(params.lastPageRead ?? "1", 10) || 1;
+  const totalPagesFromLib = parseInt(params.totalPages ?? "1", 10) || 1;
+  const titleFromLib = params.pdfTitle ?? "";
+
+  const [stage, setStage] = useState<Stage>(fromLibrary ? "auto-extracting" : "pick");
+  const [pdfName, setPdfName] = useState(titleFromLib);
+  const [totalPages, setTotalPages] = useState(totalPagesFromLib);
+  const [currentLibraryItemId, setCurrentLibraryItemId] = useState<string | null>(libraryItemId);
+
+  // When opened from library: auto-extract immediately
+  useEffect(() => {
+    if (fromLibrary && libraryItemId) {
+      autoExtractAndTrain(libraryItemId, initialPage, totalPagesFromLib, titleFromLib);
+    }
+  }, []);
+
+  const autoExtractAndTrain = async (
+    libId: string,
+    page: number,
+    total: number,
+    title: string
+  ) => {
+    setStage("auto-extracting");
+    try {
+      const resp = await fetch(`${API_BASE}/pdf/${libId}/page/${page}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!resp.ok) throw new Error("Failed to extract page");
+      const data = await resp.json();
+      const text = data.text || "";
+
+      if (!text.trim()) {
+        Alert.alert(
+          "Empty Page",
+          `Page ${page} appears to be empty (image-only or blank). Moving to next page.`,
+          [
+            {
+              text: "OK",
+              onPress: () => {
+                if (page < total) {
+                  // Advance and try next page
+                  updateProgress(libId, Math.round((page / total) * 100), { lastPageRead: page + 1 });
+                  autoExtractAndTrain(libId, page + 1, total, title);
+                } else {
+                  Alert.alert("Book Complete", "You've reached the last page of this book.");
+                  router.back();
+                }
+              },
+            },
+          ]
+        );
+        return;
+      }
+
+      // Advance lastPageRead to next page before navigating
+      const nextPage = page + 1;
+      const progressPct = Math.min(100, Math.round((page / total) * 100));
+      await updateProgress(libId, progressPct, { lastPageRead: nextPage });
+      reload();
+
+      router.replace({
+        pathname: "/training",
+        params: {
+          text,
+          title: `${title} — Page ${page}`,
+          sourceType: "pdf",
+          libraryId: libId,
+          progress: String(progressPct),
+        },
+      });
+    } catch (err: any) {
+      Alert.alert("Error", err.message || "Could not extract page.");
+      router.back();
+    }
+  };
 
   const pickAndUpload = async () => {
     const result = await DocumentPicker.getDocumentAsync({
@@ -44,17 +121,14 @@ export default function PdfVaultScreen() {
     });
     if (result.canceled || !result.assets[0]) return;
     const asset = result.assets[0];
-    setPdfName(asset.name.replace(/\.pdf$/i, ""));
+    const name = asset.name.replace(/\.pdf$/i, "");
+    setPdfName(name);
     setStage("uploading");
 
     try {
       const formData = new FormData();
-      formData.append("pdf", {
-        uri: asset.uri,
-        type: "application/pdf",
-        name: asset.name,
-      } as any);
-      formData.append("title", asset.name.replace(/\.pdf$/i, ""));
+      formData.append("pdf", { uri: asset.uri, type: "application/pdf", name: asset.name } as any);
+      formData.append("title", name);
 
       const resp = await fetch(`${API_BASE}/pdf/upload`, {
         method: "POST",
@@ -68,52 +142,20 @@ export default function PdfVaultScreen() {
       }
 
       const data = await resp.json();
-      setLibraryItemId(data.id);
-      setTotalPages(data.totalPages || 1);
-      setLastPageRead(data.lastPageRead || 1);
-      setPageInput(String(data.lastPageRead || 1));
-      setStage("page-picker");
+      const libId = data.id as string;
+      const total = (data.totalPages as number) || 1;
+
+      setCurrentLibraryItemId(libId);
+      setTotalPages(total);
       reload();
+
+      // Immediately extract page 1 and go to training
+      setStage("extracting");
+      await autoExtractAndTrain(libId, 1, total, name);
     } catch (err: any) {
       Alert.alert("Upload Failed", err.message);
       setStage("pick");
     }
-  };
-
-  const extractPage = async () => {
-    if (!libraryItemId) return;
-    const page = Math.max(1, Math.min(totalPages, parseInt(pageInput, 10) || 1));
-    setStage("extracting");
-    try {
-      const resp = await fetch(`${API_BASE}/pdf/${libraryItemId}/page/${page}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!resp.ok) throw new Error("Failed to extract page");
-      const data = await resp.json();
-      setExtractedText(data.text || "");
-      setLastPageRead(page);
-      setStage("page-picker");
-    } catch (err: any) {
-      Alert.alert("Error", err.message);
-      setStage("page-picker");
-    }
-  };
-
-  const trainFromPage = () => {
-    if (!extractedText.trim()) {
-      Alert.alert("Empty page", "No text was extracted from this page.");
-      return;
-    }
-    router.replace({
-      pathname: "/training",
-      params: {
-        text: extractedText,
-        title: `${pdfName} — Page ${lastPageRead}`,
-        sourceType: "pdf",
-        libraryId: libraryItemId ?? undefined,
-        progress: "0",
-      },
-    });
   };
 
   return (
@@ -130,7 +172,46 @@ export default function PdfVaultScreen() {
         contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 24 }]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Stage: Pick */}
+        {/* Auto-extracting (from library) */}
+        {(stage === "auto-extracting" || stage === "extracting") && (
+          <View style={styles.centerBox}>
+            <ActivityIndicator color={colors.primary} size="large" />
+            <ThemedText
+              variant="heading"
+              weight="semibold"
+              style={{ marginTop: 24, textAlign: "center" }}
+            >
+              {stage === "auto-extracting"
+                ? `Opening page ${initialPage}…`
+                : "Extracting first page…"}
+            </ThemedText>
+            <ThemedText
+              variant="caption"
+              style={{ color: colors.mutedForeground, marginTop: 8, textAlign: "center" }}
+            >
+              {pdfName ? `"${pdfName}"` : "Preparing your training session"}
+            </ThemedText>
+          </View>
+        )}
+
+        {/* Uploading */}
+        {stage === "uploading" && (
+          <View style={styles.centerBox}>
+            <ActivityIndicator color={colors.accent as string} size="large" />
+            <ThemedText
+              variant="heading"
+              weight="semibold"
+              style={{ color: colors.accent as string, marginTop: 24 }}
+            >
+              Uploading "{pdfName}"…
+            </ThemedText>
+            <ThemedText variant="caption" style={{ color: colors.mutedForeground, marginTop: 8 }}>
+              Counting pages & saving to your library
+            </ThemedText>
+          </View>
+        )}
+
+        {/* Pick stage (fresh upload) */}
         {stage === "pick" && (
           <View style={styles.pickArea}>
             <TouchableOpacity
@@ -153,153 +234,24 @@ export default function PdfVaultScreen() {
                 variant="body"
                 style={{ color: colors.mutedForeground, textAlign: "center", marginTop: 8 }}
               >
-                Tap to browse your files.{"\n"}We'll extract one page at a time.
+                Tap to browse your files.{"\n"}We train one page at a time —{"\n"}your progress is saved automatically.
               </ThemedText>
             </TouchableOpacity>
-          </View>
-        )}
 
-        {/* Stage: Uploading */}
-        {stage === "uploading" && (
-          <View style={styles.centerBox}>
-            <ActivityIndicator color={colors.accent as string} size="large" />
-            <ThemedText style={{ color: colors.accent as string, marginTop: 20 }} weight="semibold">
-              Uploading "{pdfName}"…
-            </ThemedText>
-            <ThemedText variant="caption" style={{ color: colors.mutedForeground, marginTop: 8 }}>
-              Counting pages & saving to your library
-            </ThemedText>
-          </View>
-        )}
-
-        {/* Stage: Page Picker */}
-        {stage === "page-picker" && (
-          <View>
-            <View
-              style={[
-                styles.pdfInfoCard,
-                { backgroundColor: colors.card, borderRadius: colors.radius + 4, borderColor: colors.accent as string, borderWidth: 1 },
-              ]}
-            >
-              <ThemedText style={{ fontSize: 36 }}>📄</ThemedText>
-              <View style={{ flex: 1 }}>
-                <ThemedText weight="semibold" numberOfLines={2}>{pdfName}</ThemedText>
-                <ThemedText variant="caption" style={{ color: colors.mutedForeground, marginTop: 4 }}>
-                  {totalPages} page{totalPages !== 1 ? "s" : ""} · last read: page {lastPageRead}
-                </ThemedText>
-              </View>
-            </View>
-
-            <ThemedText
-              variant="caption"
-              weight="medium"
-              style={{ color: colors.mutedForeground, letterSpacing: 1.2, textTransform: "uppercase", marginTop: 24, marginBottom: 12 }}
-            >
-              Choose a page to train
-            </ThemedText>
-
-            {/* Page picker controls */}
-            <View style={styles.pageRow}>
-              <TouchableOpacity
-                onPress={() => setPageInput(String(Math.max(1, parseInt(pageInput || "1", 10) - 1)))}
-                style={[styles.pageArrow, { backgroundColor: colors.card, borderRadius: colors.radius }]}
-              >
-                <ThemedText style={{ fontSize: 22 }}>‹</ThemedText>
-              </TouchableOpacity>
-
-              <View style={[styles.pageInputWrap, { backgroundColor: colors.card, borderColor: colors.accent as string, borderRadius: colors.radius }]}>
-                <TextInput
-                  value={pageInput}
-                  onChangeText={(v) => setPageInput(v.replace(/[^0-9]/g, ""))}
-                  keyboardType="numeric"
-                  style={{
-                    color: colors.foreground,
-                    fontFamily: "Inter_700Bold",
-                    fontSize: 28,
-                    textAlign: "center",
-                    width: 80,
-                  }}
-                />
-                <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>
-                  of {totalPages}
-                </ThemedText>
-              </View>
-
-              <TouchableOpacity
-                onPress={() => setPageInput(String(Math.min(totalPages, parseInt(pageInput || "1", 10) + 1)))}
-                style={[styles.pageArrow, { backgroundColor: colors.card, borderRadius: colors.radius }]}
-              >
-                <ThemedText style={{ fontSize: 22 }}>›</ThemedText>
-              </TouchableOpacity>
-            </View>
-
-            {/* Page scrubber */}
-            <View style={[styles.scrubBar, { backgroundColor: colors.secondary, borderRadius: 4 }]}>
-              <View
-                style={[
-                  styles.scrubFill,
-                  {
-                    backgroundColor: colors.accent as string,
-                    width: `${((parseInt(pageInput || "1", 10) - 1) / Math.max(1, totalPages - 1)) * 100}%` as any,
-                    borderRadius: 4,
-                  },
-                ]}
-              />
-            </View>
-
-            <GlowButton
-              label="Extract This Page"
-              icon="📖"
-              variant="accent"
-              onPress={extractPage}
-              fullWidth
-              size="lg"
-              style={{ marginTop: 24 }}
-            />
-
-            {extractedText.length > 0 && (
-              <View style={{ marginTop: 24 }}>
-                <ThemedText
-                  variant="caption"
-                  weight="medium"
-                  style={{ color: colors.mutedForeground, letterSpacing: 1.2, textTransform: "uppercase", marginBottom: 10 }}
-                >
-                  Extracted text — page {lastPageRead}
-                </ThemedText>
-                <View
-                  style={[
-                    styles.textPreview,
-                    { backgroundColor: colors.card, borderColor: colors.border, borderRadius: colors.radius },
-                  ]}
-                >
-                  <ThemedText
-                    style={{ color: colors.foreground, fontFamily: "Inter_400Regular", fontSize: 14, lineHeight: 22 }}
-                    numberOfLines={8}
-                  >
-                    {extractedText}
-                  </ThemedText>
+            <View style={[styles.howBox, { backgroundColor: colors.card, borderRadius: colors.radius, borderColor: colors.border, borderWidth: 1 }]}>
+              <ThemedText weight="semibold" style={{ marginBottom: 10 }}>How PDF training works</ThemedText>
+              {[
+                { icon: "📤", text: "Upload your PDF — stored in your library" },
+                { icon: "📖", text: "Each session = one page, extracted automatically" },
+                { icon: "🎙️", text: "Record your reading, get AI accent correction" },
+                { icon: "➡️", text: "Next session continues from the next page" },
+              ].map((item, i) => (
+                <View key={i} style={styles.howRow}>
+                  <ThemedText style={{ fontSize: 18 }}>{item.icon}</ThemedText>
+                  <ThemedText style={{ color: colors.mutedForeground, flex: 1, lineHeight: 20 }}>{item.text}</ThemedText>
                 </View>
-                <GlowButton
-                  label="Train From This Page"
-                  icon="🎙️"
-                  variant="primary"
-                  onPress={trainFromPage}
-                  fullWidth
-                  size="lg"
-                  style={{ marginTop: 14 }}
-                />
-              </View>
-            )}
-          </View>
-        )}
-
-        {/* Stage: Extracting */}
-        {stage === "extracting" && (
-          <View style={styles.centerBox}>
-            <ActivityIndicator color={colors.primary} size="large" />
-            <ThemedText style={{ color: colors.primary, marginTop: 20 }} weight="semibold">
-              Extracting page {pageInput}…
-            </ThemedText>
+              ))}
+            </View>
           </View>
         )}
       </ScrollView>
@@ -318,7 +270,8 @@ const styles = StyleSheet.create({
   },
   backBtn: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
   scroll: { paddingHorizontal: 20 },
-  pickArea: { paddingTop: 24 },
+  centerBox: { alignItems: "center", paddingVertical: 80 },
+  pickArea: { paddingTop: 24, gap: 24 },
   dropZone: {
     borderWidth: 2,
     borderStyle: "dashed",
@@ -327,17 +280,6 @@ const styles = StyleSheet.create({
     padding: 40,
     minHeight: 240,
   },
-  centerBox: { alignItems: "center", paddingVertical: 80 },
-  pdfInfoCard: { flexDirection: "row", alignItems: "center", padding: 18, gap: 16 },
-  pageRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 16 },
-  pageArrow: { width: 52, height: 52, alignItems: "center", justifyContent: "center" },
-  pageInputWrap: {
-    alignItems: "center",
-    padding: 12,
-    borderWidth: 2,
-    minWidth: 110,
-  },
-  scrubBar: { height: 6, marginTop: 20 },
-  scrubFill: { height: 6 },
-  textPreview: { padding: 16, borderWidth: 1, minHeight: 120 },
+  howBox: { padding: 18, gap: 12 },
+  howRow: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
 });
