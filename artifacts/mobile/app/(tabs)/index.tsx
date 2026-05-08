@@ -47,15 +47,13 @@ export default function HomeScreen() {
             </ThemedText>
           </View>
           <TouchableOpacity
-            onPress={() =>
-              router.push({
-                pathname: "/auth",
-              })
-            }
-            style={[styles.badge, { backgroundColor: colors.primary + "22", borderRadius: 20 }]}
+            onPress={() => router.push("/voice-clone")}
+            style={[styles.badge, { backgroundColor: user?.elevenLabsVoiceId ? colors.primary + "33" : colors.card, borderRadius: 20, borderWidth: 1, borderColor: user?.elevenLabsVoiceId ? colors.primary + "66" : colors.border }]}
             onLongPress={logout}
           >
-            <ThemedText style={{ fontSize: 28 }}>🎙️</ThemedText>
+            <ThemedText style={{ fontSize: 26 }}>
+              {user?.elevenLabsVoiceId ? "🎤" : "🎙️"}
+            </ThemedText>
           </TouchableOpacity>
         </View>
 

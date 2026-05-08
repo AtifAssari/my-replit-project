@@ -1,21 +1,38 @@
 import { Router, type IRouter } from "express";
 import { ReplitConnectors } from "@replit/connectors-sdk";
 import multer from "multer";
+import { db } from "@workspace/db";
+import { usersTable } from "@workspace/db/schema";
+import { eq } from "drizzle-orm";
+import { requireAuth } from "../middlewares/auth";
 
 const router: IRouter = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
-// ElevenLabs Speech-to-Speech with streaming response
-// Uses Replit Connectors for authenticated proxy
-router.post("/speech-to-speech", upload.single("audio"), async (req, res) => {
+const DEFAULT_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"; // Rachel — fallback
+
+// ElevenLabs Speech-to-Speech — uses the user's personal voice clone if available
+router.post("/speech-to-speech", requireAuth, upload.single("audio"), async (req, res) => {
   try {
     const connectors = new ReplitConnectors();
-    const voiceId = (req.body.voice_id as string) || "21m00Tcm4TlvDq8ikWAM";
     const audioBuffer = req.file?.buffer;
 
     if (!audioBuffer) {
       res.status(400).json({ error: "No audio file provided" });
       return;
+    }
+
+    // Resolve voice ID: prefer user's personal clone
+    let voiceId = DEFAULT_VOICE_ID;
+    try {
+      const [user] = await db
+        .select({ elevenLabsVoiceId: usersTable.elevenLabsVoiceId })
+        .from(usersTable)
+        .where(eq(usersTable.id, req.user!.userId))
+        .limit(1);
+      if (user?.elevenLabsVoiceId) voiceId = user.elevenLabsVoiceId;
+    } catch {
+      // fallback to default
     }
 
     const formData = new FormData();
@@ -32,14 +49,10 @@ router.post("/speech-to-speech", upload.single("audio"), async (req, res) => {
       })
     );
 
-    // Use streaming endpoint for lower latency
     const response = await connectors.proxy(
       "elevenlabs",
       `/v1/speech-to-speech/${voiceId}/stream`,
-      {
-        method: "POST",
-        body: formData,
-      }
+      { method: "POST", body: formData }
     );
 
     if (!response.ok) {
@@ -49,10 +62,10 @@ router.post("/speech-to-speech", upload.single("audio"), async (req, res) => {
       return;
     }
 
-    // Stream the audio response back to client
     res.set("Content-Type", "audio/mpeg");
     res.set("Transfer-Encoding", "chunked");
     res.set("X-Content-Type-Options", "nosniff");
+    res.set("X-Voice-Id", voiceId);
 
     const audioData = await response.arrayBuffer();
     res.send(Buffer.from(audioData));
@@ -62,7 +75,7 @@ router.post("/speech-to-speech", upload.single("audio"), async (req, res) => {
   }
 });
 
-// Upload a processed audio chunk to object storage and return a key
+// Store a processed audio chunk (in-memory base64)
 router.post("/store-chunk", upload.single("audio"), async (req, res) => {
   try {
     const { libraryItemId, chunkIndex } = req.body as {
@@ -76,8 +89,6 @@ router.post("/store-chunk", upload.single("audio"), async (req, res) => {
       return;
     }
 
-    // Store in-memory as base64 for retrieval during merge
-    // In production you'd store to GCS
     const b64 = audioBuffer.toString("base64");
     res.json({
       storageKey: `chunk_${libraryItemId}_${chunkIndex}`,
@@ -90,7 +101,7 @@ router.post("/store-chunk", upload.single("audio"), async (req, res) => {
   }
 });
 
-// Get available voices
+// List available ElevenLabs voices
 router.get("/voices", async (req, res) => {
   try {
     const connectors = new ReplitConnectors();

@@ -48,6 +48,7 @@ function RootLayoutNav() {
       <Stack.Screen name="vault" options={{ headerShown: false }} />
       <Stack.Screen name="pdf-vault" options={{ headerShown: false }} />
       <Stack.Screen name="training" options={{ headerShown: false }} />
+      <Stack.Screen name="voice-clone" options={{ headerShown: false }} />
     </Stack>
   );
 }
