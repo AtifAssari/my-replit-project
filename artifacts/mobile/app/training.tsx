@@ -7,6 +7,7 @@ import {
   Animated,
   Alert,
   ActivityIndicator,
+  Platform,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
@@ -159,11 +160,15 @@ export default function TrainingScreen() {
 
       if (uri) {
         const formData = new FormData();
-        formData.append("audio", {
-          uri,
-          type: "audio/m4a",
-          name: "recording.m4a",
-        } as any);
+
+        if (Platform.OS === "web") {
+          // On web, uri is a blob: URL — fetch it to get a real Blob
+          const blobResp = await fetch(uri);
+          const blob = await blobResp.blob();
+          formData.append("audio", blob, "recording.webm");
+        } else {
+          formData.append("audio", { uri, type: "audio/m4a", name: "recording.m4a" } as any);
+        }
         formData.append("voice_id", ELEVENLABS_VOICE_ID);
 
         const resp = await fetch(`${API_BASE}/elevenlabs/speech-to-speech`, {

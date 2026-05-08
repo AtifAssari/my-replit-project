@@ -8,6 +8,7 @@ import {
   TextInput,
   ActivityIndicator,
   Image,
+  Platform,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
@@ -66,21 +67,29 @@ export default function ScannerScreen() {
     setLoading(true);
     try {
       const formData = new FormData();
-      formData.append("image", {
-        uri: imageUri,
-        type: imageMime,
-        name: "scan.jpg",
-      } as any);
+
+      if (Platform.OS === "web") {
+        // On web, imageUri is a blob: or data: URL — fetch it to get a real Blob
+        const blobResp = await fetch(imageUri);
+        const blob = await blobResp.blob();
+        formData.append("image", blob, "scan.jpg");
+      } else {
+        // React Native native — use the { uri, type, name } pattern
+        formData.append("image", { uri: imageUri, type: imageMime, name: "scan.jpg" } as any);
+      }
 
       const resp = await fetch(`${API_BASE}/ocr/extract`, {
         method: "POST",
         body: formData,
       });
-      if (!resp.ok) throw new Error("OCR failed");
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.error || "OCR failed");
+      }
       const data = await resp.json();
       setExtractedText(data.text || "");
-    } catch {
-      Alert.alert("Error", "Failed to extract text. Please try again.");
+    } catch (err: any) {
+      Alert.alert("Error", err.message || "Failed to extract text. Please try again.");
     } finally {
       setLoading(false);
     }
