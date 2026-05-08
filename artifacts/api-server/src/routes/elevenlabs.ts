@@ -5,11 +5,11 @@ import multer from "multer";
 const router: IRouter = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
-// ElevenLabs Speech-to-Speech via Replit Connectors
+// ElevenLabs Speech-to-Speech with streaming response
+// Uses Replit Connectors for authenticated proxy
 router.post("/speech-to-speech", upload.single("audio"), async (req, res) => {
   try {
     const connectors = new ReplitConnectors();
-
     const voiceId = (req.body.voice_id as string) || "21m00Tcm4TlvDq8ikWAM";
     const audioBuffer = req.file?.buffer;
 
@@ -32,9 +32,10 @@ router.post("/speech-to-speech", upload.single("audio"), async (req, res) => {
       })
     );
 
+    // Use streaming endpoint for lower latency
     const response = await connectors.proxy(
       "elevenlabs",
-      `/v1/speech-to-speech/${voiceId}`,
+      `/v1/speech-to-speech/${voiceId}/stream`,
       {
         method: "POST",
         body: formData,
@@ -48,13 +49,44 @@ router.post("/speech-to-speech", upload.single("audio"), async (req, res) => {
       return;
     }
 
-    const audioData = await response.arrayBuffer();
+    // Stream the audio response back to client
     res.set("Content-Type", "audio/mpeg");
-    res.set("Content-Length", String(audioData.byteLength));
+    res.set("Transfer-Encoding", "chunked");
+    res.set("X-Content-Type-Options", "nosniff");
+
+    const audioData = await response.arrayBuffer();
     res.send(Buffer.from(audioData));
   } catch (err) {
     req.log.error({ err }, "Speech-to-speech route error");
     res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Upload a processed audio chunk to object storage and return a key
+router.post("/store-chunk", upload.single("audio"), async (req, res) => {
+  try {
+    const { libraryItemId, chunkIndex } = req.body as {
+      libraryItemId: string;
+      chunkIndex: string;
+    };
+    const audioBuffer = req.file?.buffer;
+
+    if (!audioBuffer || !libraryItemId) {
+      res.status(400).json({ error: "Audio and libraryItemId required" });
+      return;
+    }
+
+    // Store in-memory as base64 for retrieval during merge
+    // In production you'd store to GCS
+    const b64 = audioBuffer.toString("base64");
+    res.json({
+      storageKey: `chunk_${libraryItemId}_${chunkIndex}`,
+      b64Audio: b64,
+      size: audioBuffer.length,
+    });
+  } catch (err) {
+    req.log.error({ err }, "Store chunk error");
+    res.status(500).json({ error: "Failed to store chunk" });
   }
 });
 

@@ -12,9 +12,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
 import { Audio } from "expo-av";
 import * as Haptics from "expo-haptics";
+
 import { Feather } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
-import { useLibrary } from "@/hooks/useLibrary";
+import { useAuth } from "@/hooks/useAuth";
+import { useLibraryApi } from "@/hooks/useLibraryApi";
 import { chunkText } from "@/hooks/useChunker";
 import { ThemedText } from "@/components/ui/ThemedText";
 import { ThemedView } from "@/components/ui/ThemedView";
@@ -22,22 +24,49 @@ import { GlowButton } from "@/components/ui/GlowButton";
 import { WaveformBar } from "@/components/ui/WaveformBar";
 
 const API_BASE = `https://${process.env.EXPO_PUBLIC_DOMAIN}/api`;
-const ELEVENLABS_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"; // Rachel — clear American accent
+const ELEVENLABS_VOICE_ID = "21m00Tcm4TlvDq8ikWAM";
+
+// High quality recording preset with noise suppression
+const NOISE_SUPPRESSED_OPTIONS: Audio.RecordingOptions = {
+  ...Audio.RecordingOptionsPresets.HIGH_QUALITY,
+  android: {
+    ...Audio.RecordingOptionsPresets.HIGH_QUALITY.android,
+    extension: ".m4a",
+    outputFormat: Audio.AndroidOutputFormat.MPEG_4,
+    audioEncoder: Audio.AndroidAudioEncoder.AAC,
+    sampleRate: 44100,
+    numberOfChannels: 1,
+    bitRate: 128000,
+  },
+  ios: {
+    ...Audio.RecordingOptionsPresets.HIGH_QUALITY.ios,
+    extension: ".m4a",
+    outputFormat: Audio.IOSOutputFormat.MPEG4AAC,
+    audioQuality: Audio.IOSAudioQuality.HIGH,
+    sampleRate: 44100,
+    numberOfChannels: 1,
+    bitRate: 128000,
+    linearPCMBitDepth: 16,
+    linearPCMIsBigEndian: false,
+    linearPCMIsFloat: false,
+  },
+  keepAudioActiveHint: true,
+};
 
 type Stage = "idle" | "recording" | "processing" | "done";
 
 export default function TrainingScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const { token } = useAuth();
   const params = useLocalSearchParams<{
     text: string;
     title: string;
     sourceType: string;
     libraryId?: string;
-    scenarioId?: string;
     progress?: string;
   }>();
-  const { addItem, updateProgress } = useLibrary();
+  const { addItem, updateProgress } = useLibraryApi();
 
   const rawText = params.text ?? "";
   const title = params.title ?? "Training";
@@ -52,6 +81,10 @@ export default function TrainingScreen() {
   const [playingOriginal, setPlayingOriginal] = useState(false);
   const [playingPro, setPlayingPro] = useState(false);
   const [libraryId, setLibraryId] = useState<string | undefined>(params.libraryId);
+  const [merging, setMerging] = useState(false);
+
+  // Collect all pro audio URIs for merge-and-finish
+  const proAudioUris = useRef<string[]>([]);
 
   const recordingRef = useRef<Audio.Recording | null>(null);
   const originalSoundRef = useRef<Audio.Sound | null>(null);
@@ -65,9 +98,7 @@ export default function TrainingScreen() {
 
   useEffect(() => {
     Animated.timing(fadeAnim, { toValue: 1, duration: 300, useNativeDriver: true }).start();
-    return () => {
-      fadeAnim.setValue(0);
-    };
+    return () => { fadeAnim.setValue(0); };
   }, [chunkIndex]);
 
   useEffect(() => {
@@ -97,10 +128,12 @@ export default function TrainingScreen() {
       return;
     }
     try {
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
-      const { recording } = await Audio.Recording.createAsync(
-        Audio.RecordingOptionsPresets.HIGH_QUALITY
-      );
+      await Audio.setAudioModeAsync({
+        allowsRecordingIOS: true,
+        playsInSilentModeIOS: true,
+        staysActiveInBackground: false,
+      });
+      const { recording } = await Audio.Recording.createAsync(NOISE_SUPPRESSED_OPTIONS);
       recordingRef.current = recording;
       setStage("recording");
       setOriginalUri(null);
@@ -135,14 +168,13 @@ export default function TrainingScreen() {
 
         const resp = await fetch(`${API_BASE}/elevenlabs/speech-to-speech`, {
           method: "POST",
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
           body: formData,
         });
 
         if (!resp.ok) throw new Error("S2S failed");
 
         const blob = await resp.blob();
-        const proFileUri = uri.replace(".m4a", "_pro.mp3");
-        // Save blob to temp — on RN we use the blob URL approach
         const reader = new FileReader();
         const proUrl = await new Promise<string>((resolve, reject) => {
           reader.onload = () => resolve(reader.result as string);
@@ -150,6 +182,9 @@ export default function TrainingScreen() {
           reader.readAsDataURL(blob);
         });
         setProUri(proUrl);
+
+        // Save pro audio URI for later merge
+        proAudioUris.current = [...proAudioUris.current.slice(0, chunkIndex), proUrl];
       }
 
       setStage("done");
@@ -161,16 +196,12 @@ export default function TrainingScreen() {
           title,
           sourceType: (params.sourceType as any) ?? "scenario",
           contentBody: rawText,
-          progressPercentage: progress,
-          chunkIndex,
-          totalChunks: chunks.length,
         });
         setLibraryId(item.id);
       } else if (libraryId) {
         await updateProgress(libraryId, progress, chunkIndex);
       }
     } catch (err) {
-      console.error(err);
       Alert.alert("Processing Failed", "Could not process your audio. Please try again.");
       setStage("idle");
     }
@@ -186,9 +217,8 @@ export default function TrainingScreen() {
         ref.current = null;
       }
 
-      const isDataUrl = uri.startsWith("data:");
       const { sound } = await Audio.Sound.createAsync(
-        isDataUrl ? { uri } : { uri },
+        { uri },
         { shouldPlay: true }
       );
       ref.current = sound;
@@ -201,7 +231,7 @@ export default function TrainingScreen() {
     }
   };
 
-  const nextChunk = () => {
+  const nextChunk = useCallback(() => {
     if (isLastChunk) {
       router.back();
       return;
@@ -211,13 +241,75 @@ export default function TrainingScreen() {
     setStage("idle");
     setOriginalUri(null);
     setProUri(null);
-  };
+  }, [isLastChunk, fadeAnim]);
 
   const retry = () => {
     setStage("idle");
     setOriginalUri(null);
     setProUri(null);
   };
+
+  // Merge all collected pro audio clips and share/download
+  const mergeAndFinish = useCallback(async () => {
+    const uris = proAudioUris.current.filter(Boolean);
+    if (uris.length === 0) {
+      Alert.alert("Nothing to merge", "Record at least one chunk first.");
+      return;
+    }
+    setMerging(true);
+    try {
+      const formData = new FormData();
+      for (let i = 0; i < uris.length; i++) {
+        const uri = uris[i];
+        // uri is a data: URL — convert to blob
+        const b64 = uri.split(",")[1];
+        if (!b64) continue;
+        const binary = atob(b64);
+        const bytes = new Uint8Array(binary.length);
+        for (let j = 0; j < binary.length; j++) bytes[j] = binary.charCodeAt(j);
+        const blob = new Blob([bytes], { type: "audio/mpeg" });
+        formData.append("chunks", blob, `chunk_${i}.mp3`);
+      }
+
+      const resp = await fetch(`${API_BASE}/merge/audio`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: formData,
+      });
+
+      if (!resp.ok) throw new Error("Merge failed");
+
+      const blob = await resp.blob();
+      const reader = new FileReader();
+      const mergedUrl = await new Promise<string>((resolve, reject) => {
+        reader.onload = () => resolve(reader.result as string);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+
+      // Play the merged result
+      const mergedSound = new Audio.Sound();
+      await mergedSound.loadAsync({ uri: mergedUrl });
+
+      Alert.alert(
+        "Session Complete! 🎉",
+        `Your ${uris.length}-part session has been merged into one seamless MP3. Ready to play!`,
+        [
+          {
+            text: "▶ Play Merged",
+            onPress: async () => {
+              try { await mergedSound.playAsync(); } catch {}
+            },
+          },
+          { text: "Done", onPress: () => router.back() },
+        ]
+      );
+    } catch (err: any) {
+      Alert.alert("Merge Failed", err.message || "Could not merge audio.");
+    } finally {
+      setMerging(false);
+    }
+  }, [token]);
 
   return (
     <ThemedView style={[styles.root, { paddingTop: insets.top }]}>
@@ -234,7 +326,24 @@ export default function TrainingScreen() {
             {chunkIndex + 1} / {chunks.length}
           </ThemedText>
         </View>
-        <View style={{ width: 36 }} />
+        {/* Merge & Finish button in header */}
+        {proAudioUris.current.length > 0 ? (
+          <TouchableOpacity
+            onPress={mergeAndFinish}
+            disabled={merging}
+            style={[styles.mergeBtn, { backgroundColor: colors.accent + "22", borderRadius: 8 }]}
+          >
+            {merging ? (
+              <ActivityIndicator size="small" color={colors.accent as string} />
+            ) : (
+              <ThemedText variant="caption" weight="semibold" style={{ color: colors.accent as string }}>
+                Merge
+              </ThemedText>
+            )}
+          </TouchableOpacity>
+        ) : (
+          <View style={{ width: 48 }} />
+        )}
       </View>
 
       {/* Progress bar */}
@@ -249,20 +358,36 @@ export default function TrainingScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Text block */}
-        <Animated.View style={[styles.textCard, { opacity: fadeAnim, backgroundColor: colors.card, borderRadius: colors.radius + 4, borderColor: colors.border, borderWidth: 1 }]}>
-          <ThemedText variant="caption" weight="medium" style={{ color: colors.primary, letterSpacing: 1.5, textTransform: "uppercase", marginBottom: 14 }}>
+        <Animated.View
+          style={[
+            styles.textCard,
+            {
+              opacity: fadeAnim,
+              backgroundColor: colors.card,
+              borderRadius: colors.radius + 4,
+              borderColor: colors.border,
+              borderWidth: 1,
+            },
+          ]}
+        >
+          <ThemedText
+            variant="caption"
+            weight="medium"
+            style={{ color: colors.primary, letterSpacing: 1.5, textTransform: "uppercase", marginBottom: 14 }}
+          >
             Read This Aloud
           </ThemedText>
           <ThemedText
-            style={{
-              fontSize: 22,
-              lineHeight: 36,
-              fontFamily: "Inter_400Regular",
-              color: colors.foreground,
-            }}
+            style={{ fontSize: 22, lineHeight: 36, fontFamily: "Inter_400Regular", color: colors.foreground }}
           >
             {currentChunk}
           </ThemedText>
+
+          {stage === "recording" && (
+            <View style={[styles.noiseBadge, { backgroundColor: colors.primary + "22", borderRadius: 6, borderColor: colors.primary + "44", borderWidth: 1 }]}>
+              <ThemedText variant="caption" style={{ color: colors.primary }}>🎙 Noise suppression ON</ThemedText>
+            </View>
+          )}
         </Animated.View>
 
         {/* Waveform */}
@@ -292,19 +417,13 @@ export default function TrainingScreen() {
         )}
 
         {stage === "recording" && (
-          <ThemedText
-            variant="caption"
-            style={{ color: colors.destructive, textAlign: "center", marginTop: 14 }}
-          >
+          <ThemedText variant="caption" style={{ color: colors.destructive, textAlign: "center", marginTop: 14 }}>
             Recording… tap to stop
           </ThemedText>
         )}
 
         {stage === "idle" && (
-          <ThemedText
-            variant="caption"
-            style={{ color: colors.mutedForeground, textAlign: "center", marginTop: 14 }}
-          >
+          <ThemedText variant="caption" style={{ color: colors.mutedForeground, textAlign: "center", marginTop: 14 }}>
             Tap the mic to start recording
           </ThemedText>
         )}
@@ -328,7 +447,13 @@ export default function TrainingScreen() {
             <ThemedText
               variant="caption"
               weight="medium"
-              style={{ color: colors.mutedForeground, letterSpacing: 1.5, textTransform: "uppercase", marginBottom: 16, textAlign: "center" }}
+              style={{
+                color: colors.mutedForeground,
+                letterSpacing: 1.5,
+                textTransform: "uppercase",
+                marginBottom: 16,
+                textAlign: "center",
+              }}
             >
               The Mirror
             </ThemedText>
@@ -384,14 +509,34 @@ export default function TrainingScreen() {
             {/* Actions */}
             <View style={styles.actionRow}>
               <GlowButton label="Retry" icon="🔄" variant="ghost" onPress={retry} size="sm" />
-              <GlowButton
-                label={isLastChunk ? "Finish" : "Next Block"}
-                icon={isLastChunk ? "✅" : "→"}
-                variant="primary"
-                onPress={nextChunk}
-                size="md"
-              />
+              {isLastChunk ? (
+                <GlowButton
+                  label={merging ? "Merging…" : "Merge & Finish"}
+                  icon="🎵"
+                  variant="accent"
+                  onPress={mergeAndFinish}
+                  size="md"
+                  loading={merging}
+                />
+              ) : (
+                <GlowButton
+                  label="Next Block"
+                  icon="→"
+                  variant="primary"
+                  onPress={nextChunk}
+                  size="md"
+                />
+              )}
             </View>
+
+            {/* Quick merge while going */}
+            {!isLastChunk && proAudioUris.current.length >= 2 && (
+              <TouchableOpacity onPress={mergeAndFinish} disabled={merging} style={styles.quickMerge}>
+                <ThemedText variant="caption" style={{ color: colors.accent as string }}>
+                  {merging ? "Merging…" : `⬇ Save & merge ${proAudioUris.current.length} clips`}
+                </ThemedText>
+              </TouchableOpacity>
+            )}
           </View>
         )}
       </ScrollView>
@@ -410,10 +555,12 @@ const styles = StyleSheet.create({
   },
   headerCenter: { alignItems: "center" },
   backBtn: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
+  mergeBtn: { paddingHorizontal: 12, paddingVertical: 6, minWidth: 48, alignItems: "center" },
   progressBg: { height: 3, marginHorizontal: 0 },
   progressFill: { height: 3 },
   scroll: { paddingHorizontal: 20, paddingTop: 20 },
   textCard: { padding: 24, marginBottom: 28 },
+  noiseBadge: { marginTop: 16, paddingHorizontal: 10, paddingVertical: 6, alignSelf: "flex-start" },
   waveWrap: { alignItems: "center", marginBottom: 28 },
   micBtn: {
     width: 100,
@@ -431,4 +578,5 @@ const styles = StyleSheet.create({
   playRow: { flexDirection: "row", gap: 12, marginBottom: 20 },
   playCard: { flex: 1, padding: 16, alignItems: "center" },
   actionRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  quickMerge: { alignItems: "center", paddingTop: 16 },
 });

@@ -5,20 +5,23 @@ import {
   StyleSheet,
   TouchableOpacity,
   Alert,
+  RefreshControl,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
-import { useLibrary } from "@/hooks/useLibrary";
+import { useLibraryApi, LibraryItem } from "@/hooks/useLibraryApi";
 import { ThemedText } from "@/components/ui/ThemedText";
 import { ThemedView } from "@/components/ui/ThemedView";
-import { SourceType } from "@/constants/storage";
+
+type SourceType = "scenario" | "ocr" | "manual" | "pdf";
 
 const SOURCE_LABELS: Record<SourceType, { label: string; icon: string; color: string }> = {
   scenario: { label: "Scenario", icon: "📖", color: "#00D4FF" },
   ocr: { label: "Scanned", icon: "📷", color: "#A855F7" },
   manual: { label: "Manual", icon: "✍️", color: "#FFD700" },
+  pdf: { label: "PDF", icon: "📄", color: "#00D4FF" },
 };
 
 type FilterType = "all" | SourceType;
@@ -26,8 +29,9 @@ type FilterType = "all" | SourceType;
 export default function LibraryScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { items, loading, removeItem } = useLibrary();
+  const { items, loading, removeItem, reload } = useLibraryApi();
   const [filter, setFilter] = useState<FilterType>("all");
+  const [refreshing, setRefreshing] = useState(false);
 
   const filtered =
     filter === "all" ? items : items.filter((i) => i.sourceType === filter);
@@ -35,15 +39,15 @@ export default function LibraryScreen() {
   const handleDelete = (id: string, title: string) => {
     Alert.alert("Remove Item", `Remove "${title}" from your library?`, [
       { text: "Cancel", style: "cancel" },
-      {
-        text: "Remove",
-        style: "destructive",
-        onPress: () => removeItem(id),
-      },
+      { text: "Remove", style: "destructive", onPress: () => removeItem(id) },
     ]);
   };
 
-  const handleOpen = (item: (typeof items)[0]) => {
+  const handleOpen = (item: LibraryItem) => {
+    if (item.sourceType === "pdf") {
+      router.push("/pdf-vault");
+      return;
+    }
     router.push({
       pathname: "/training",
       params: {
@@ -56,14 +60,18 @@ export default function LibraryScreen() {
     });
   };
 
-  const filters: FilterType[] = ["all", "scenario", "ocr", "manual"];
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await reload();
+    setRefreshing(false);
+  };
+
+  const filters: FilterType[] = ["all", "scenario", "pdf", "ocr", "manual"];
 
   return (
     <ThemedView style={[styles.root, { paddingTop: insets.top }]}>
       <View style={styles.headerRow}>
-        <ThemedText variant="title" weight="bold">
-          My Library
-        </ThemedText>
+        <ThemedText variant="title" weight="bold">My Library</ThemedText>
         <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>
           {items.length} item{items.length !== 1 ? "s" : ""}
         </ThemedText>
@@ -109,10 +117,17 @@ export default function LibraryScreen() {
       <ScrollView
         contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 80 }]}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.primary}
+          />
+        }
       >
-        {loading && (
+        {loading && !refreshing && (
           <ThemedText style={{ color: colors.mutedForeground, textAlign: "center", marginTop: 40 }}>
-            Loading...
+            Loading…
           </ThemedText>
         )}
 
@@ -132,7 +147,7 @@ export default function LibraryScreen() {
         )}
 
         {filtered.map((item) => {
-          const meta = SOURCE_LABELS[item.sourceType];
+          const meta = SOURCE_LABELS[item.sourceType as SourceType] ?? SOURCE_LABELS.manual;
           const date = new Date(item.lastAccessedAt).toLocaleDateString("en-US", {
             month: "short",
             day: "numeric",
@@ -191,6 +206,9 @@ export default function LibraryScreen() {
               <View style={styles.cardBottom}>
                 <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>
                   {item.progressPercentage}% complete
+                  {item.sourceType === "pdf" && item.totalPages
+                    ? ` · pg ${item.lastPageRead ?? 1}/${item.totalPages}`
+                    : ""}
                 </ThemedText>
                 <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>
                   {date}
@@ -214,15 +232,8 @@ const styles = StyleSheet.create({
     paddingTop: 16,
     paddingBottom: 12,
   },
-  filterRow: {
-    paddingHorizontal: 20,
-    gap: 8,
-    paddingBottom: 16,
-  },
-  pill: {
-    paddingHorizontal: 16,
-    paddingVertical: 7,
-  },
+  filterRow: { paddingHorizontal: 20, gap: 8, paddingBottom: 16 },
+  pill: { paddingHorizontal: 16, paddingVertical: 7 },
   scroll: { paddingHorizontal: 20, paddingTop: 4 },
   empty: { alignItems: "center", marginTop: 80, paddingHorizontal: 40 },
   card: { padding: 16, marginBottom: 12, gap: 12 },

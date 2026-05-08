@@ -14,7 +14,7 @@ import { router } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import { Feather } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
-import { useLibrary } from "@/hooks/useLibrary";
+import { useLibraryApi } from "@/hooks/useLibraryApi";
 import { ThemedText } from "@/components/ui/ThemedText";
 import { ThemedView } from "@/components/ui/ThemedView";
 import { GlowButton } from "@/components/ui/GlowButton";
@@ -24,7 +24,7 @@ const API_BASE = `https://${process.env.EXPO_PUBLIC_DOMAIN}/api`;
 export default function ScannerScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { addItem } = useLibrary();
+  const { addItem } = useLibraryApi();
 
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [imageMime, setImageMime] = useState<string>("image/jpeg");
@@ -95,7 +95,6 @@ export default function ScannerScreen() {
         title: `Scanned Text — ${today}`,
         sourceType: "ocr",
         contentBody: extractedText.trim(),
-        progressPercentage: 0,
       });
       router.replace({
         pathname: "/training",

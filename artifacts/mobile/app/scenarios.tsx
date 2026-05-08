@@ -4,10 +4,13 @@ import {
   View,
   StyleSheet,
   TouchableOpacity,
+  FlatList,
+  Dimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { Feather } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import { useColors } from "@/hooks/useColors";
 import { ThemedText } from "@/components/ui/ThemedText";
 import { ThemedView } from "@/components/ui/ThemedView";
@@ -17,6 +20,71 @@ import {
   CATEGORY_ICONS,
   ScenarioCategory,
 } from "@/constants/scenarios";
+
+const SCREEN_WIDTH = Dimensions.get("window").width;
+const CARD_GAP = 10;
+const CARD_PADDING = 20;
+const CARD_WIDTH = (SCREEN_WIDTH - CARD_PADDING * 2 - CARD_GAP) / 2;
+
+type Scenario = (typeof SCENARIOS)[0];
+
+function ScenarioGridCard({
+  item,
+  accentColor,
+  onPress,
+}: {
+  item: Scenario;
+  accentColor: string;
+  onPress: () => void;
+}) {
+  const colors = useColors();
+  return (
+    <TouchableOpacity
+      activeOpacity={0.85}
+      onPress={onPress}
+      style={[
+        styles.gridCard,
+        {
+          width: CARD_WIDTH,
+          backgroundColor: colors.card,
+          borderRadius: colors.radius + 4,
+          borderColor: colors.border,
+          borderWidth: 1,
+        },
+      ]}
+    >
+      <LinearGradient
+        colors={[accentColor + "22", "transparent"]}
+        style={[styles.gridCardGradient, { borderRadius: colors.radius + 4 }]}
+      >
+        <ThemedText style={{ fontSize: 32, marginBottom: 8 }}>
+          {CATEGORY_ICONS[item.category]}
+        </ThemedText>
+        <ThemedText
+          variant="caption"
+          weight="medium"
+          style={{ color: accentColor, letterSpacing: 0.8, textTransform: "uppercase", marginBottom: 6 }}
+          numberOfLines={1}
+        >
+          {item.category}
+        </ThemedText>
+        <ThemedText
+          weight="semibold"
+          numberOfLines={2}
+          style={{ fontSize: 13, lineHeight: 18, color: colors.foreground }}
+        >
+          {item.title}
+        </ThemedText>
+        <View style={styles.gridCardFooter}>
+          <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>
+            {item.text.split(/\s+/).length} words
+          </ThemedText>
+          <Feather name="play-circle" size={14} color={accentColor} />
+        </View>
+      </LinearGradient>
+    </TouchableOpacity>
+  );
+}
 
 export default function ScenariosScreen() {
   const colors = useColors();
@@ -28,6 +96,45 @@ export default function ScenariosScreen() {
       ? SCENARIOS
       : SCENARIOS.filter((s) => s.category === activeCategory);
 
+  const categoryColors: Record<string, string> = {
+    All: colors.primary,
+    "Job Interview": colors.primary,
+    "Customer Service": "#10B981",
+    "Medical Appointment": "#F59E0B",
+    "Airport / Travel": "#3B82F6",
+    "Phone Call": "#A855F7",
+    "Social Situation": "#EC4899",
+    Restaurant: "#F97316",
+    Education: "#06B6D4",
+    Business: "#8B5CF6",
+    Shopping: "#14B8A6",
+  };
+
+  const getAccentColor = (category: string) =>
+    categoryColors[category] ?? colors.primary;
+
+  const handleStart = (item: Scenario) => {
+    router.push({
+      pathname: "/training",
+      params: {
+        text: item.text,
+        title: item.title,
+        sourceType: "scenario",
+        progress: "0",
+      },
+    });
+  };
+
+  const renderItem = ({ item, index }: { item: Scenario; index: number }) => (
+    <View style={index % 2 === 0 ? { marginRight: CARD_GAP / 2 } : { marginLeft: CARD_GAP / 2 }}>
+      <ScenarioGridCard
+        item={item}
+        accentColor={getAccentColor(item.category)}
+        onPress={() => handleStart(item)}
+      />
+    </View>
+  );
+
   return (
     <ThemedView style={[styles.root, { paddingTop: insets.top }]}>
       {/* Header */}
@@ -35,9 +142,12 @@ export default function ScenariosScreen() {
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
           <Feather name="arrow-left" size={22} color={colors.foreground} />
         </TouchableOpacity>
-        <ThemedText variant="heading" weight="bold">
-          Daily Tutor
-        </ThemedText>
+        <View>
+          <ThemedText variant="heading" weight="bold">Daily Tutor</ThemedText>
+          <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>
+            {filtered.length} scenario{filtered.length !== 1 ? "s" : ""}
+          </ThemedText>
+        </View>
         <View style={{ width: 36 }} />
       </View>
 
@@ -50,6 +160,7 @@ export default function ScenariosScreen() {
         {(["All", ...CATEGORIES] as (ScenarioCategory | "All")[]).map((cat) => {
           const active = cat === activeCategory;
           const icon = cat === "All" ? "🌐" : CATEGORY_ICONS[cat as ScenarioCategory];
+          const accentColor = getAccentColor(cat);
           return (
             <TouchableOpacity
               key={cat}
@@ -57,14 +168,14 @@ export default function ScenariosScreen() {
               style={[
                 styles.pill,
                 {
-                  backgroundColor: active ? colors.primary : colors.card,
-                  borderColor: active ? colors.primary : colors.border,
+                  backgroundColor: active ? accentColor : colors.card,
+                  borderColor: active ? accentColor : colors.border,
                   borderWidth: 1,
                   borderRadius: 20,
                 },
               ]}
             >
-              <ThemedText style={{ fontSize: 14 }}>{icon}</ThemedText>
+              <ThemedText style={{ fontSize: 14, marginRight: 5 }}>{icon}</ThemedText>
               <ThemedText
                 variant="caption"
                 weight="medium"
@@ -77,75 +188,15 @@ export default function ScenariosScreen() {
         })}
       </ScrollView>
 
-      <ScrollView
-        contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 24 }]}
+      {/* Grid */}
+      <FlatList
+        data={filtered}
+        renderItem={renderItem}
+        keyExtractor={(item) => item.id}
+        numColumns={2}
+        contentContainerStyle={[styles.grid, { paddingBottom: insets.bottom + 80 }]}
         showsVerticalScrollIndicator={false}
-      >
-        <ThemedText
-          variant="caption"
-          style={{ color: colors.mutedForeground, marginBottom: 12 }}
-        >
-          {filtered.length} scenario{filtered.length !== 1 ? "s" : ""}
-        </ThemedText>
-
-        {filtered.map((scenario) => (
-          <TouchableOpacity
-            key={scenario.id}
-            activeOpacity={0.8}
-            onPress={() =>
-              router.push({
-                pathname: "/training",
-                params: {
-                  text: scenario.text,
-                  title: scenario.title,
-                  sourceType: "scenario",
-                  scenarioId: scenario.id,
-                },
-              })
-            }
-            style={[
-              styles.card,
-              {
-                backgroundColor: colors.card,
-                borderRadius: colors.radius + 4,
-                borderColor: colors.border,
-                borderWidth: 1,
-              },
-            ]}
-          >
-            <View style={styles.cardRow}>
-              <View
-                style={[
-                  styles.iconBg,
-                  { backgroundColor: colors.primary + "22", borderRadius: 10 },
-                ]}
-              >
-                <ThemedText style={{ fontSize: 24 }}>{scenario.icon}</ThemedText>
-              </View>
-              <View style={styles.cardText}>
-                <ThemedText
-                  variant="caption"
-                  weight="medium"
-                  style={{ color: colors.primary, textTransform: "uppercase", letterSpacing: 1 }}
-                >
-                  {scenario.category}
-                </ThemedText>
-                <ThemedText weight="semibold" style={{ marginTop: 2 }}>
-                  {scenario.title}
-                </ThemedText>
-                <ThemedText
-                  variant="caption"
-                  style={{ color: colors.mutedForeground, marginTop: 4 }}
-                  numberOfLines={2}
-                >
-                  {scenario.text}
-                </ThemedText>
-              </View>
-              <Feather name="chevron-right" size={20} color={colors.mutedForeground} />
-            </View>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
+      />
     </ThemedView>
   );
 }
@@ -160,11 +211,15 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
   },
   backBtn: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
-  filterRow: { paddingHorizontal: 20, gap: 8, paddingBottom: 16 },
-  pill: { flexDirection: "row", alignItems: "center", paddingHorizontal: 14, paddingVertical: 7, gap: 6 },
-  scroll: { paddingHorizontal: 20 },
-  card: { padding: 16, marginBottom: 10 },
-  cardRow: { flexDirection: "row", alignItems: "center", gap: 14 },
-  iconBg: { width: 52, height: 52, alignItems: "center", justifyContent: "center" },
-  cardText: { flex: 1 },
+  filterRow: { paddingHorizontal: 20, gap: 8, paddingBottom: 14 },
+  pill: { flexDirection: "row", alignItems: "center", paddingHorizontal: 14, paddingVertical: 7 },
+  grid: { paddingHorizontal: CARD_PADDING, paddingTop: 8 },
+  gridCard: { marginBottom: CARD_GAP },
+  gridCardGradient: { padding: 14, minHeight: 150 },
+  gridCardFooter: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginTop: 10,
+  },
 });

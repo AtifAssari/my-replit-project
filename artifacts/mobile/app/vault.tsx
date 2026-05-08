@@ -11,7 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
-import { useLibrary } from "@/hooks/useLibrary";
+import { useLibraryApi } from "@/hooks/useLibraryApi";
 import { ThemedText } from "@/components/ui/ThemedText";
 import { ThemedView } from "@/components/ui/ThemedView";
 import { GlowButton } from "@/components/ui/GlowButton";
@@ -24,7 +24,7 @@ function suggestTitle(text: string): string {
 export default function VaultScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { addItem } = useLibrary();
+  const { addItem } = useLibraryApi();
 
   const [text, setText] = useState("");
   const [title, setTitle] = useState("");
@@ -49,7 +49,6 @@ export default function VaultScreen() {
         title: finalTitle,
         sourceType: "manual",
         contentBody: text.trim(),
-        progressPercentage: 0,
       });
       router.replace({
         pathname: "/training",
@@ -61,14 +60,12 @@ export default function VaultScreen() {
           progress: "0",
         },
       });
-    } catch {
-      Alert.alert("Error", "Failed to save. Please try again.");
+    } catch (err: any) {
+      Alert.alert("Error", err.message || "Failed to save. Please try again.");
     } finally {
       setSaving(false);
     }
   };
-
-  const wordCount = text.trim() ? text.trim().split(/\s+/).length : 0;
 
   return (
     <ThemedView style={[styles.root, { paddingTop: insets.top }]}>
@@ -85,25 +82,22 @@ export default function VaultScreen() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        <ThemedText
-          variant="caption"
-          style={{ color: colors.mutedForeground, marginBottom: 20, lineHeight: 20 }}
-        >
-          Paste any text from the web, a book, or type your own. It will be saved to your library as a permanent training asset.
+        <ThemedText variant="body" style={{ color: colors.mutedForeground, marginBottom: 20 }}>
+          Paste any text — a speech, article, email, or script — and transform your pronunciation word by word.
         </ThemedText>
 
-        {/* Title field */}
+        {/* Title */}
         <ThemedText
           variant="caption"
           weight="medium"
           style={{ color: colors.mutedForeground, letterSpacing: 1.2, textTransform: "uppercase", marginBottom: 8 }}
         >
-          Title
+          Session title
         </ThemedText>
         <TextInput
           value={title}
           onChangeText={setTitle}
-          placeholder="Auto-suggested from text…"
+          placeholder="Auto-generated from your text…"
           placeholderTextColor={colors.mutedForeground}
           style={[
             styles.titleInput,
@@ -112,69 +106,58 @@ export default function VaultScreen() {
               borderColor: colors.border,
               borderRadius: colors.radius,
               color: colors.foreground,
-              fontFamily: "Inter_500Medium",
-              fontSize: 15,
+              fontFamily: "Inter_400Regular",
             },
           ]}
         />
 
-        {/* Text area */}
-        <View style={styles.textLabelRow}>
-          <ThemedText
-            variant="caption"
-            weight="medium"
-            style={{ color: colors.mutedForeground, letterSpacing: 1.2, textTransform: "uppercase" }}
-          >
-            Text
-          </ThemedText>
-          <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>
-            {wordCount} word{wordCount !== 1 ? "s" : ""}
-          </ThemedText>
-        </View>
-
+        {/* Body */}
+        <ThemedText
+          variant="caption"
+          weight="medium"
+          style={{ color: colors.mutedForeground, letterSpacing: 1.2, textTransform: "uppercase", marginBottom: 8, marginTop: 20 }}
+        >
+          Your text
+        </ThemedText>
         <TextInput
           value={text}
           onChangeText={handleTextChange}
-          multiline
-          placeholder="Paste or type your training text here…"
+          placeholder="Paste or type here…"
           placeholderTextColor={colors.mutedForeground}
+          multiline
+          textAlignVertical="top"
           style={[
-            styles.textArea,
+            styles.bodyInput,
             {
               backgroundColor: colors.card,
-              borderColor: text.length > 0 ? colors.accent as string : colors.border,
+              borderColor: text.length > 0 ? colors.primary + "66" : colors.border,
               borderRadius: colors.radius,
               color: colors.foreground,
               fontFamily: "Inter_400Regular",
-              fontSize: 15,
-              lineHeight: 24,
             },
           ]}
-          textAlignVertical="top"
         />
 
-        {wordCount > 0 && (
-          <View
-            style={[
-              styles.infoBox,
-              { backgroundColor: colors.primary + "11", borderColor: colors.primary + "33", borderRadius: colors.radius },
-            ]}
-          >
-            <ThemedText variant="caption" style={{ color: colors.primary }}>
-              ✦ {Math.ceil(wordCount / 40)} training block{Math.ceil(wordCount / 40) !== 1 ? "s" : ""} · approximately {Math.ceil(wordCount / 40)} recording session{Math.ceil(wordCount / 40) !== 1 ? "s" : ""}
-            </ThemedText>
-          </View>
-        )}
+        <View style={styles.hint}>
+          <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>
+            {text.split(/\s+/).filter(Boolean).length} words
+          </ThemedText>
+          {text.length > 0 && (
+            <TouchableOpacity onPress={() => { setText(""); setTitle(""); }}>
+              <ThemedText variant="caption" style={{ color: colors.destructive }}>Clear</ThemedText>
+            </TouchableOpacity>
+          )}
+        </View>
 
         <GlowButton
-          label="Save & Train"
+          label={saving ? "Saving…" : "Save & Train"}
           icon="🎙️"
-          variant="accent"
-          loading={saving}
+          variant="primary"
           onPress={saveAndTrain}
           fullWidth
           size="lg"
-          style={{ marginTop: 20 }}
+          loading={saving}
+          style={{ marginTop: 24 }}
         />
       </ScrollView>
     </ThemedView>
@@ -192,8 +175,7 @@ const styles = StyleSheet.create({
   },
   backBtn: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
   scroll: { paddingHorizontal: 20 },
-  titleInput: { borderWidth: 1, padding: 14, marginBottom: 20, height: 48 },
-  textLabelRow: { flexDirection: "row", justifyContent: "space-between", marginBottom: 8 },
-  textArea: { borderWidth: 1, padding: 16, minHeight: 200 },
-  infoBox: { borderWidth: 1, padding: 12, marginTop: 12 },
+  titleInput: { borderWidth: 1, padding: 14, fontSize: 15, height: 48 },
+  bodyInput: { borderWidth: 1, padding: 16, fontSize: 15, minHeight: 220, lineHeight: 24 },
+  hint: { flexDirection: "row", justifyContent: "space-between", marginTop: 8 },
 });

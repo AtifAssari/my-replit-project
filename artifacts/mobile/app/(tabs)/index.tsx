@@ -9,7 +9,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { useColors } from "@/hooks/useColors";
-import { useLibrary } from "@/hooks/useLibrary";
+import { useAuth } from "@/hooks/useAuth";
+import { useLibraryApi } from "@/hooks/useLibraryApi";
 import { ThemedText } from "@/components/ui/ThemedText";
 import { ThemedView } from "@/components/ui/ThemedView";
 import { PillarCard } from "@/components/ui/PillarCard";
@@ -17,7 +18,8 @@ import { PillarCard } from "@/components/ui/PillarCard";
 export default function HomeScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { getLastAccessed } = useLibrary();
+  const { user, logout } = useAuth();
+  const { getLastAccessed } = useLibraryApi();
   const lastItem = getLastAccessed();
 
   return (
@@ -28,7 +30,7 @@ export default function HomeScreen() {
       >
         {/* Header */}
         <View style={styles.header}>
-          <View>
+          <View style={{ flex: 1 }}>
             <ThemedText
               variant="caption"
               weight="medium"
@@ -37,20 +39,24 @@ export default function HomeScreen() {
               ProNounce
             </ThemedText>
             <ThemedText variant="title" weight="bold" style={{ marginTop: 4 }}>
-              Your Voice.{"\n"}
+              {user?.displayName ? `Hey, ${user.displayName.split(" ")[0]}` : "Your Voice."}
+              {"\n"}
               <ThemedText variant="title" weight="bold" style={{ color: colors.primary }}>
                 Perfected.
               </ThemedText>
             </ThemedText>
           </View>
-          <View
-            style={[
-              styles.badge,
-              { backgroundColor: colors.primary + "22", borderRadius: 20 },
-            ]}
+          <TouchableOpacity
+            onPress={() =>
+              router.push({
+                pathname: "/auth",
+              })
+            }
+            style={[styles.badge, { backgroundColor: colors.primary + "22", borderRadius: 20 }]}
+            onLongPress={logout}
           >
             <ThemedText style={{ fontSize: 28 }}>🎙️</ThemedText>
-          </View>
+          </TouchableOpacity>
         </View>
 
         {/* Continue Learning Banner */}
@@ -104,13 +110,20 @@ export default function HomeScreen() {
           Training Sources
         </ThemedText>
 
-        {/* 3 Pillars */}
+        {/* 4 Pillars */}
         <PillarCard
           icon="📖"
           title="Daily Tutor"
           subtitle="60 real-life scenarios to master"
           accentColor={colors.primary}
           onPress={() => router.push("/scenarios")}
+        />
+        <PillarCard
+          icon="📄"
+          title="PDF Vault"
+          subtitle="Upload a PDF and train page by page"
+          accentColor={colors.accent as string}
+          onPress={() => router.push("/pdf-vault")}
         />
         <PillarCard
           icon="📷"
@@ -123,7 +136,7 @@ export default function HomeScreen() {
           icon="✍️"
           title="Personal Vault"
           subtitle="Paste text or enter manually"
-          accentColor={colors.accent as string}
+          accentColor="#FFD700"
           onPress={() => router.push("/vault")}
         />
 
@@ -138,8 +151,8 @@ export default function HomeScreen() {
             <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>ElevenLabs AI</ThemedText>
           </View>
           <View style={[styles.statCard, { backgroundColor: colors.card, borderRadius: colors.radius, borderColor: colors.border, borderWidth: 1 }]}>
-            <ThemedText variant="title" weight="bold" style={{ color: "#A855F7" }}>OCR</ThemedText>
-            <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>Gemini Vision</ThemedText>
+            <ThemedText variant="title" weight="bold" style={{ color: "#A855F7" }}>PDF</ThemedText>
+            <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>Page Picker</ThemedText>
           </View>
         </View>
       </ScrollView>
