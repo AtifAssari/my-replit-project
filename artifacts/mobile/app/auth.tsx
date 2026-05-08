@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
+import { router } from "expo-router";
 import { useColors } from "@/hooks/useColors";
 import { useAuth } from "@/hooks/useAuth";
 import { ThemedText } from "@/components/ui/ThemedText";
@@ -46,9 +47,9 @@ export default function AuthScreen() {
       } else {
         await register(email.trim(), password, displayName.trim());
       }
+      router.replace("/(tabs)");
     } catch (err: any) {
       Alert.alert("Error", err.message || "Something went wrong.");
-    } finally {
       setLoading(false);
     }
   };
