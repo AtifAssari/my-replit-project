@@ -21,26 +21,43 @@ import { AuthProvider, useAuth } from "@/hooks/useAuth";
 SplashScreen.preventAutoHideAsync();
 
 const SPLASH_KEY = "@pronounce:splashSeen";
+const VOICE_SKIP_KEY = "@pronounce:voiceSkipped";
 const queryClient = new QueryClient();
 
 function AuthGate({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+  const [voiceSkipped, setVoiceSkipped] = useState<boolean | null>(null);
 
   useEffect(() => {
-    if (loading) return;
+    AsyncStorage.getItem(VOICE_SKIP_KEY).then((val) =>
+      setVoiceSkipped(!!val)
+    );
+  }, []);
+
+  useEffect(() => {
+    if (loading || voiceSkipped === null) return;
     const inAuthScreen = segments[0] === "auth";
     const inOnboarding = segments[0] === "voice-onboarding";
 
     if (!user && !inAuthScreen) {
       router.replace("/auth");
-    } else if (user && !user.elevenLabsVoiceId && !inOnboarding) {
+    } else if (
+      user &&
+      !user.elevenLabsVoiceId &&
+      !inOnboarding &&
+      !voiceSkipped
+    ) {
       router.replace("/voice-onboarding");
-    } else if (user && user.elevenLabsVoiceId && (inAuthScreen || inOnboarding)) {
+    } else if (
+      user &&
+      (user.elevenLabsVoiceId || voiceSkipped) &&
+      (inAuthScreen || inOnboarding)
+    ) {
       router.replace("/(tabs)");
     }
-  }, [user, loading, segments]);
+  }, [user, loading, segments, voiceSkipped]);
 
   return <>{children}</>;
 }

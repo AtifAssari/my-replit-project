@@ -14,11 +14,14 @@ import { router } from "expo-router";
 import { Audio } from "expo-av";
 import { LinearGradient } from "expo-linear-gradient";
 import { Feather } from "@expo/vector-icons";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useColors } from "@/hooks/useColors";
 import { useAuth } from "@/hooks/useAuth";
 import { ThemedText } from "@/components/ui/ThemedText";
 import { ThemedView } from "@/components/ui/ThemedView";
 import { GlowButton } from "@/components/ui/GlowButton";
+
+export const VOICE_SKIP_KEY = "@pronounce:voiceSkipped";
 
 const API_BASE = `https://${process.env.EXPO_PUBLIC_DOMAIN}/api`;
 
@@ -293,10 +296,35 @@ export default function VoiceOnboardingScreen() {
             variant="caption"
             style={{ color: colors.mutedForeground, marginTop: 2 }}
           >
-            Required once — takes about 60 seconds
+            Takes about 60 seconds
           </ThemedText>
         </View>
-        <View style={{ width: 40 }} />
+        <TouchableOpacity
+          onPress={() => {
+            Alert.alert(
+              "Skip Voice Setup?",
+              "You can still use the app, but AI coaching will use a default voice instead of yours. You can set this up anytime in Settings.",
+              [
+                { text: "Cancel", style: "cancel" },
+                {
+                  text: "Skip for now",
+                  onPress: async () => {
+                    await AsyncStorage.setItem(VOICE_SKIP_KEY, "1");
+                    router.replace("/(tabs)");
+                  },
+                },
+              ]
+            );
+          }}
+          style={{ width: 40, alignItems: "flex-end" }}
+        >
+          <ThemedText
+            variant="caption"
+            style={{ color: colors.mutedForeground }}
+          >
+            Skip
+          </ThemedText>
+        </TouchableOpacity>
       </View>
 
       <ScrollView
