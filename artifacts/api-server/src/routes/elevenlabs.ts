@@ -1,5 +1,4 @@
 import { Router, type IRouter } from "express";
-import { ReplitConnectors } from "@replit/connectors-sdk";
 import multer from "multer";
 import { db } from "@workspace/db";
 import { usersTable } from "@workspace/db/schema";
@@ -9,12 +8,18 @@ import { requireAuth } from "../middlewares/auth";
 const router: IRouter = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
+const EL_BASE = "https://api.elevenlabs.io";
 const DEFAULT_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"; // Rachel — fallback
+
+function getApiKey(): string {
+  const key = process.env["ELEVENLABS_API_KEY"];
+  if (!key) throw new Error("ELEVENLABS_API_KEY not configured");
+  return key;
+}
 
 // ElevenLabs Speech-to-Speech — uses the user's personal voice clone if available
 router.post("/speech-to-speech", requireAuth, upload.single("audio"), async (req, res) => {
   try {
-    const connectors = new ReplitConnectors();
     const audioBuffer = req.file?.buffer;
 
     if (!audioBuffer) {
@@ -39,9 +44,6 @@ router.post("/speech-to-speech", requireAuth, upload.single("audio"), async (req
     const blob = new Blob([new Uint8Array(audioBuffer)], { type: req.file?.mimetype || "audio/wav" });
     formData.append("audio", blob, req.file?.originalname || "recording.wav");
     formData.append("model_id", "eleven_english_sts_v2");
-    // High similarity_boost keeps voice close to the cloned voice
-    // Low stability allows natural variation (more expressive)
-    // style=0 reduces stylization to focus on natural accent correction
     formData.append(
       "voice_settings",
       JSON.stringify({
@@ -52,10 +54,13 @@ router.post("/speech-to-speech", requireAuth, upload.single("audio"), async (req
       })
     );
 
-    const response = await connectors.proxy(
-      "elevenlabs",
-      `/v1/speech-to-speech/${voiceId}/stream`,
-      { method: "POST", body: formData }
+    const response = await fetch(
+      `${EL_BASE}/v1/speech-to-speech/${voiceId}/stream`,
+      {
+        method: "POST",
+        headers: { "xi-api-key": getApiKey() },
+        body: formData,
+      }
     );
 
     if (!response.ok) {
@@ -107,8 +112,9 @@ router.post("/store-chunk", upload.single("audio"), async (req, res) => {
 // List available ElevenLabs voices
 router.get("/voices", async (req, res) => {
   try {
-    const connectors = new ReplitConnectors();
-    const response = await connectors.proxy("elevenlabs", "/v1/voices", { method: "GET" });
+    const response = await fetch(`${EL_BASE}/v1/voices`, {
+      headers: { "xi-api-key": getApiKey() },
+    });
     const data = await response.json();
     res.json(data);
   } catch (err) {

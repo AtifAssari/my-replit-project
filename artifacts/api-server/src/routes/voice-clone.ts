@@ -1,5 +1,4 @@
 import { Router, type IRouter } from "express";
-import { ReplitConnectors } from "@replit/connectors-sdk";
 import multer from "multer";
 import ffmpeg from "fluent-ffmpeg";
 import * as fs from "fs";
@@ -10,7 +9,6 @@ import { usersTable } from "@workspace/db/schema";
 import { eq } from "drizzle-orm";
 import { requireAuth } from "../middlewares/auth";
 
-// Use system ffmpeg binary
 ffmpeg.setFfmpegPath(
   process.env["FFMPEG_PATH"] ??
   "/nix/store/x5hwjkyng8385q1pqhz8wyqkq0izmhpi-replit-runtime-path/bin/ffmpeg"
@@ -24,7 +22,14 @@ const upload = multer({
 
 router.use(requireAuth);
 
-/** Compress a buffer to mp3 @ 32kbps mono 16kHz — tiny enough for the proxy */
+const EL_BASE = "https://api.elevenlabs.io";
+
+function getApiKey(): string {
+  const key = process.env["ELEVENLABS_API_KEY"];
+  if (!key) throw new Error("ELEVENLABS_API_KEY not configured");
+  return key;
+}
+
 function compressToMp3(inputPath: string, outputPath: string): Promise<void> {
   return new Promise((resolve, reject) => {
     ffmpeg(inputPath)
@@ -38,7 +43,6 @@ function compressToMp3(inputPath: string, outputPath: string): Promise<void> {
   });
 }
 
-// Create or replace the user's personal voice clone
 router.post("/create", upload.array("samples", 10), async (req, res) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pronounce-clone-"));
   const tmpPaths: string[] = [];
@@ -61,39 +65,33 @@ router.post("/create", upload.array("samples", 10), async (req, res) => {
       return;
     }
 
-    const connectors = new ReplitConnectors();
+    const apiKey = getApiKey();
 
     // Delete previous clone if exists
     if (user.elevenLabsVoiceId) {
       try {
-        await connectors.proxy("elevenlabs", `/v1/voices/${user.elevenLabsVoiceId}`, {
+        await fetch(`${EL_BASE}/v1/voices/${user.elevenLabsVoiceId}`, {
           method: "DELETE",
+          headers: { "xi-api-key": apiKey },
         });
       } catch {
-        // ignore — may have been deleted already
+        // ignore
       }
     }
 
-    // Compress each sample with ffmpeg → mp3 @ 32kbps/16kHz/mono
+    // Compress each sample and build FormData for ElevenLabs
     const formData = new FormData();
     formData.append("name", `ProNounce_${user.displayName.replace(/\s+/g, "_")}_${Date.now()}`);
-    formData.append(
-      "description",
-      `Personal voice clone for ProNounce user ${user.displayName}`
-    );
-    formData.append("labels", JSON.stringify({ app: "ProNounce", userId: user.id }));
+    formData.append("description", `Voice clone for ProNounce user ${user.displayName}`);
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
-      const ext = file.originalname?.split(".").pop() || "webm";
+      const ext = (file.originalname?.split(".").pop()) || "webm";
       const rawPath = path.join(tmpDir, `raw_${i}.${ext}`);
       const mp3Path = path.join(tmpDir, `sample_${i}.mp3`);
       tmpPaths.push(rawPath, mp3Path);
 
-      // Write raw upload to disk
       fs.writeFileSync(rawPath, file.buffer);
-
-      // Compress to small mp3
       await compressToMp3(rawPath, mp3Path);
 
       const mp3Buffer = fs.readFileSync(mp3Path);
@@ -106,8 +104,9 @@ router.post("/create", upload.array("samples", 10), async (req, res) => {
       );
     }
 
-    const response = await connectors.proxy("elevenlabs", "/v1/voices/add", {
+    const response = await fetch(`${EL_BASE}/v1/voices/add`, {
       method: "POST",
+      headers: { "xi-api-key": apiKey },
       body: formData,
     });
 
@@ -131,7 +130,6 @@ router.post("/create", upload.array("samples", 10), async (req, res) => {
     req.log.error({ err }, "Voice clone create error");
     res.status(500).json({ error: "Internal server error" });
   } finally {
-    // Clean up temp files
     for (const p of tmpPaths) {
       try { fs.unlinkSync(p); } catch {}
     }
@@ -139,7 +137,6 @@ router.post("/create", upload.array("samples", 10), async (req, res) => {
   }
 });
 
-// Delete the user's voice clone
 router.delete("/", async (req, res) => {
   try {
     const [user] = await db
@@ -148,24 +145,17 @@ router.delete("/", async (req, res) => {
       .where(eq(usersTable.id, req.user!.userId))
       .limit(1);
 
-    if (!user) {
-      res.status(404).json({ error: "User not found" });
-      return;
-    }
-
-    if (!user.elevenLabsVoiceId) {
+    if (!user?.elevenLabsVoiceId) {
       res.status(404).json({ error: "No voice clone found" });
       return;
     }
 
-    const connectors = new ReplitConnectors();
     try {
-      await connectors.proxy("elevenlabs", `/v1/voices/${user.elevenLabsVoiceId}`, {
+      await fetch(`${EL_BASE}/v1/voices/${user.elevenLabsVoiceId}`, {
         method: "DELETE",
+        headers: { "xi-api-key": getApiKey() },
       });
-    } catch {
-      // ignore ElevenLabs errors — clear from DB regardless
-    }
+    } catch {}
 
     await db
       .update(usersTable)
@@ -179,7 +169,6 @@ router.delete("/", async (req, res) => {
   }
 });
 
-// Get current clone status
 router.get("/status", async (req, res) => {
   try {
     const [user] = await db
