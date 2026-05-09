@@ -614,38 +614,50 @@ export default function VoiceOnboardingScreen() {
           </View>
         )}
 
-        {/* All samples done — auto-creating banner */}
-        {allRecorded && autoStarting && (
-          <LinearGradient
-            colors={[colors.primary + "22", colors.primary + "08"]}
-            style={[
-              styles.allDoneBox,
-              {
-                borderRadius: colors.radius + 4,
-                borderColor: colors.primary + "55",
-                borderWidth: 1,
-              },
-            ]}
-          >
-            <ThemedText style={{ fontSize: 40, textAlign: "center" }}>🎉</ThemedText>
-            <ThemedText
-              variant="heading"
-              weight="bold"
-              style={{ textAlign: "center", marginTop: 10, color: colors.primary }}
+        {/* All samples done — banner + create button */}
+        {allRecorded && (
+          <>
+            <LinearGradient
+              colors={[colors.primary + "22", colors.primary + "08"]}
+              style={[
+                styles.allDoneBox,
+                {
+                  borderRadius: colors.radius + 4,
+                  borderColor: colors.primary + "55",
+                  borderWidth: 1,
+                },
+              ]}
             >
-              All 3 samples recorded!
-            </ThemedText>
-            <ThemedText
-              style={{
-                color: colors.mutedForeground,
-                textAlign: "center",
-                marginTop: 6,
-                lineHeight: 22,
-              }}
-            >
-              Starting voice clone creation…
-            </ThemedText>
-          </LinearGradient>
+              <ThemedText style={{ fontSize: 40, textAlign: "center" }}>🎉</ThemedText>
+              <ThemedText
+                variant="heading"
+                weight="bold"
+                style={{ textAlign: "center", marginTop: 10, color: colors.primary }}
+              >
+                All 3 samples recorded!
+              </ThemedText>
+              <ThemedText
+                style={{
+                  color: colors.mutedForeground,
+                  textAlign: "center",
+                  marginTop: 6,
+                  lineHeight: 22,
+                }}
+              >
+                {autoStarting
+                  ? "Starting voice clone creation…"
+                  : "Tap the button below to create your AI voice clone."}
+              </ThemedText>
+            </LinearGradient>
+
+            <GlowButton
+              label="Create My Voice Clone →"
+              variant="primary"
+              onPress={createClone}
+              fullWidth
+              size="lg"
+            />
+          </>
         )}
 
         {/* Current prompt card */}
