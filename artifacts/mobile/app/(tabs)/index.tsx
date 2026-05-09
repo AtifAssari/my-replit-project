@@ -140,18 +140,30 @@ export default function HomeScreen() {
 
         {/* Stats row */}
         <View style={[styles.statsRow, { marginTop: 8 }]}>
-          <View style={[styles.statCard, { backgroundColor: colors.card, borderRadius: colors.radius, borderColor: colors.border, borderWidth: 1 }]}>
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPress={() => router.push("/scenarios")}
+            style={[styles.statCard, { backgroundColor: colors.card, borderRadius: colors.radius, borderColor: colors.border, borderWidth: 1 }]}
+          >
             <ThemedText variant="title" weight="bold" style={{ color: colors.primary }}>150</ThemedText>
             <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>Scenarios</ThemedText>
-          </View>
-          <View style={[styles.statCard, { backgroundColor: colors.card, borderRadius: colors.radius, borderColor: colors.border, borderWidth: 1 }]}>
+          </TouchableOpacity>
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPress={() => router.push("/voice-clone")}
+            style={[styles.statCard, { backgroundColor: colors.card, borderRadius: colors.radius, borderColor: colors.border, borderWidth: 1 }]}
+          >
             <ThemedText variant="title" weight="bold" style={{ color: colors.accent as string }}>S2S</ThemedText>
             <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>ElevenLabs AI</ThemedText>
-          </View>
-          <View style={[styles.statCard, { backgroundColor: colors.card, borderRadius: colors.radius, borderColor: colors.border, borderWidth: 1 }]}>
+          </TouchableOpacity>
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPress={() => router.push("/pdf-vault")}
+            style={[styles.statCard, { backgroundColor: colors.card, borderRadius: colors.radius, borderColor: colors.border, borderWidth: 1 }]}
+          >
             <ThemedText variant="title" weight="bold" style={{ color: "#A855F7" }}>PDF</ThemedText>
             <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>Page Picker</ThemedText>
-          </View>
+          </TouchableOpacity>
         </View>
       </ScrollView>
     </ThemedView>
