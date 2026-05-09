@@ -8,6 +8,7 @@ import {
   Animated,
   Easing,
   Platform,
+  TextInput,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
@@ -38,6 +39,10 @@ export default function VoiceOnboardingScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { token, updateProfile } = useAuth();
+
+  const [mode, setMode] = useState<"record" | "paste">("record");
+  const [voiceIdInput, setVoiceIdInput] = useState("");
+  const [isSavingId, setIsSavingId] = useState(false);
 
   const [samples, setSamples] = useState<Sample[]>([]);
   const [isRecording, setIsRecording] = useState(false);
@@ -296,6 +301,23 @@ export default function VoiceOnboardingScreen() {
     }
   };
 
+  const saveVoiceId = async () => {
+    const id = voiceIdInput.trim();
+    if (!id) {
+      Alert.alert("Enter Voice ID", "Please paste your ElevenLabs voice ID.");
+      return;
+    }
+    setIsSavingId(true);
+    try {
+      await updateProfile({ elevenLabsVoiceId: id });
+      setIsDone(true);
+    } catch (err: any) {
+      Alert.alert("Failed", err.message || "Could not save voice ID.");
+    } finally {
+      setIsSavingId(false);
+    }
+  };
+
   const mm = String(Math.floor(recordingDuration / 60)).padStart(2, "0");
   const ss = String(recordingDuration % 60).padStart(2, "0");
 
@@ -516,7 +538,7 @@ export default function VoiceOnboardingScreen() {
 
   return (
     <ThemedView style={[styles.root, { paddingTop: insets.top }]}>
-      {/* Header — no Skip button, this is required */}
+      {/* Header */}
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
         <View style={{ width: 40 }} />
         <View style={{ alignItems: "center" }}>
@@ -533,7 +555,90 @@ export default function VoiceOnboardingScreen() {
         <View style={{ width: 40 }} />
       </View>
 
-      <ScrollView
+      {/* Mode tabs */}
+      <View style={[styles.tabRow, { borderBottomColor: colors.border, backgroundColor: colors.card }]}>
+        {(["record", "paste"] as const).map((m) => (
+          <TouchableOpacity
+            key={m}
+            onPress={() => setMode(m)}
+            style={[
+              styles.tab,
+              mode === m && { borderBottomColor: colors.primary, borderBottomWidth: 2 },
+            ]}
+          >
+            <ThemedText
+              weight={mode === m ? "semibold" : "regular"}
+              style={{
+                fontSize: 13,
+                color: mode === m ? colors.primary : colors.mutedForeground,
+              }}
+            >
+              {m === "record" ? "🎤  Record Samples" : "🔗  Paste Voice ID"}
+            </ThemedText>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      {/* ── Paste Voice ID mode ─────────────────────────────────────────────── */}
+      {mode === "paste" && (
+        <ScrollView
+          contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 48 }]}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={[styles.pasteBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <ThemedText weight="semibold" style={{ marginBottom: 6 }}>
+              Use an existing ElevenLabs voice
+            </ThemedText>
+            <ThemedText variant="caption" style={{ color: colors.mutedForeground, lineHeight: 20, marginBottom: 16 }}>
+              Go to{" "}
+              <ThemedText variant="caption" style={{ color: colors.primary }}>elevenlabs.io</ThemedText>
+              {" → Voices → Add Voice → Instant Voice Cloning"} (web UI works on all plans). After creating, copy the Voice ID and paste it below.
+            </ThemedText>
+            <TextInput
+              value={voiceIdInput}
+              onChangeText={setVoiceIdInput}
+              placeholder="Paste voice ID (e.g. abc123...)"
+              placeholderTextColor={colors.mutedForeground}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={[
+                styles.voiceIdInput,
+                {
+                  backgroundColor: colors.background,
+                  borderColor: voiceIdInput ? colors.primary : colors.border,
+                  color: colors.foreground,
+                },
+              ]}
+            />
+            <GlowButton
+              label={isSavingId ? "Saving…" : "Use This Voice →"}
+              variant="primary"
+              onPress={saveVoiceId}
+              fullWidth
+              size="lg"
+              disabled={isSavingId || !voiceIdInput.trim()}
+            />
+          </View>
+
+          <View style={[styles.infoBox, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1, borderRadius: colors.radius }]}>
+            <ThemedText weight="semibold" style={{ marginBottom: 10 }}>How to find your Voice ID</ThemedText>
+            {[
+              "1. Go to elevenlabs.io and log in",
+              "2. Click Voices in the left sidebar",
+              "3. Click Add Voice → Instant Voice Cloning",
+              "4. Upload 1–3 audio samples and save",
+              '5. Click the voice → copy the "Voice ID"',
+            ].map((step, i) => (
+              <ThemedText key={i} variant="caption" style={{ color: colors.mutedForeground, lineHeight: 20 }}>
+                {step}
+              </ThemedText>
+            ))}
+          </View>
+        </ScrollView>
+      )}
+
+      {/* ── Record mode ─────────────────────────────────────────────────────── */}
+      {mode === "record" && <ScrollView
         contentContainerStyle={[
           styles.scroll,
           { paddingBottom: insets.bottom + 48 },
@@ -790,7 +895,7 @@ export default function VoiceOnboardingScreen() {
             ))}
           </View>
         )}
-      </ScrollView>
+      </ScrollView>}
     </ThemedView>
   );
 }
@@ -927,5 +1032,33 @@ const styles = StyleSheet.create({
     height: 8,
     borderRadius: 4,
     marginTop: 3,
+  },
+  // Tabs
+  tabRow: {
+    flexDirection: "row",
+    borderBottomWidth: 1,
+  },
+  tab: {
+    flex: 1,
+    alignItems: "center",
+    paddingVertical: 12,
+    borderBottomWidth: 2,
+    borderBottomColor: "transparent",
+  },
+  // Paste mode
+  pasteBox: {
+    padding: 20,
+    borderRadius: 16,
+    borderWidth: 1,
+    gap: 0,
+  },
+  voiceIdInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 14,
+    fontFamily: "monospace",
+    marginBottom: 14,
   },
 });
