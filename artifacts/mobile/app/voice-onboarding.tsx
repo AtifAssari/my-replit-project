@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from "react";
+import React, { useState, useRef, useCallback, useEffect } from "react";
 import {
   View,
   StyleSheet,
@@ -14,14 +14,11 @@ import { router } from "expo-router";
 import { Audio } from "expo-av";
 import { LinearGradient } from "expo-linear-gradient";
 import { Feather } from "@expo/vector-icons";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useColors } from "@/hooks/useColors";
 import { useAuth } from "@/hooks/useAuth";
 import { ThemedText } from "@/components/ui/ThemedText";
 import { ThemedView } from "@/components/ui/ThemedView";
 import { GlowButton } from "@/components/ui/GlowButton";
-
-export const VOICE_SKIP_KEY = "@pronounce:voiceSkipped";
 
 const API_BASE = `https://${process.env.EXPO_PUBLIC_DOMAIN}/api`;
 
@@ -47,16 +44,68 @@ export default function VoiceOnboardingScreen() {
   const [recordingDuration, setRecordingDuration] = useState(0);
   const [isCreating, setIsCreating] = useState(false);
   const [isDone, setIsDone] = useState(false);
+  const [countdown, setCountdown] = useState(3);
+  const [autoStarting, setAutoStarting] = useState(false);
 
   const recordingRef = useRef<Audio.Recording | null>(null);
   const soundRef = useRef<Audio.Sound | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const pulseLoop = useRef<Animated.CompositeAnimation | null>(null);
+  const successScale = useRef(new Animated.Value(0)).current;
+  const successOpacity = useRef(new Animated.Value(0)).current;
+  const creatingPulse = useRef(new Animated.Value(0.3)).current;
+  const creatingLoop = useRef<Animated.CompositeAnimation | null>(null);
 
   const allRecorded = samples.length >= SAMPLE_PROMPTS.length;
   const currentPromptIndex = Math.min(samples.length, SAMPLE_PROMPTS.length - 1);
   const totalSec = samples.reduce((s, x) => s + x.durationSec, 0);
+
+  // Auto-trigger clone creation 1.5s after all samples recorded
+  useEffect(() => {
+    if (allRecorded && !isCreating && !isDone) {
+      setAutoStarting(true);
+      const timer = setTimeout(() => {
+        setAutoStarting(false);
+        createClone();
+      }, 1500);
+      return () => {
+        clearTimeout(timer);
+        setAutoStarting(false);
+      };
+    }
+  }, [allRecorded]);
+
+  // Countdown timer on success screen
+  useEffect(() => {
+    if (!isDone) return;
+    // Animate success elements in
+    Animated.parallel([
+      Animated.spring(successScale, {
+        toValue: 1,
+        friction: 5,
+        tension: 80,
+        useNativeDriver: true,
+      }),
+      Animated.timing(successOpacity, {
+        toValue: 1,
+        duration: 400,
+        useNativeDriver: true,
+      }),
+    ]).start();
+
+    const interval = setInterval(() => {
+      setCountdown((c) => {
+        if (c <= 1) {
+          clearInterval(interval);
+          router.replace("/(tabs)");
+          return 0;
+        }
+        return c - 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [isDone]);
 
   const startPulse = useCallback(() => {
     pulseLoop.current = Animated.loop(
@@ -82,6 +131,26 @@ export default function VoiceOnboardingScreen() {
     pulseLoop.current?.stop();
     pulseAnim.setValue(1);
   }, [pulseAnim]);
+
+  const startCreatingAnimation = useCallback(() => {
+    creatingLoop.current = Animated.loop(
+      Animated.sequence([
+        Animated.timing(creatingPulse, {
+          toValue: 1,
+          duration: 900,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(creatingPulse, {
+          toValue: 0.3,
+          duration: 900,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    creatingLoop.current.start();
+  }, [creatingPulse]);
 
   const startRecording = async () => {
     try {
@@ -182,15 +251,15 @@ export default function VoiceOnboardingScreen() {
   };
 
   const createClone = async () => {
-    if (samples.length === 0) return;
     await stopSound();
     setIsCreating(true);
+    startCreatingAnimation();
     try {
       const formData = new FormData();
-      for (let i = 0; i < samples.length; i++) {
-        const uri = samples[i].uri;
+      const currentSamples = samples;
+      for (let i = 0; i < currentSamples.length; i++) {
+        const uri = currentSamples[i].uri;
         if (Platform.OS === "web") {
-          // On web, Audio.Recording returns a blob URL — fetch the actual Blob
           const blobResp = await fetch(uri);
           const blob = await blobResp.blob();
           formData.append("samples", blob, `sample_${i}.webm`);
@@ -213,9 +282,11 @@ export default function VoiceOnboardingScreen() {
       }
       const data = await resp.json();
       await updateProfile({ elevenLabsVoiceId: data.voiceId });
+      creatingLoop.current?.stop();
+      setIsCreating(false);
       setIsDone(true);
-      setTimeout(() => router.replace("/(tabs)"), 2000);
     } catch (err: any) {
+      creatingLoop.current?.stop();
       setIsCreating(false);
       Alert.alert(
         "Clone Failed",
@@ -228,56 +299,216 @@ export default function VoiceOnboardingScreen() {
   const mm = String(Math.floor(recordingDuration / 60)).padStart(2, "0");
   const ss = String(recordingDuration % 60).padStart(2, "0");
 
-  // ── Done screen ──────────────────────────────────────────────────────────
+  // ── Success screen ─────────────────────────────────────────────────────────
   if (isDone) {
     return (
       <ThemedView style={[styles.root, { paddingTop: insets.top }]}>
         <View style={styles.centerFull}>
-          <ThemedText style={{ fontSize: 72 }}>✅</ThemedText>
-          <ThemedText
-            variant="title"
-            weight="bold"
-            style={{ textAlign: "center", marginTop: 20, color: colors.primary }}
+          {/* Animated checkmark ring */}
+          <Animated.View
+            style={[
+              styles.successRing,
+              {
+                borderColor: colors.primary,
+                transform: [{ scale: successScale }],
+                opacity: successOpacity,
+              },
+            ]}
           >
-            Voice Clone Ready!
-          </ThemedText>
-          <ThemedText
-            style={{
-              color: colors.mutedForeground,
-              textAlign: "center",
-              marginTop: 10,
-              lineHeight: 24,
-            }}
-          >
-            Your AI accent coach will sound exactly like you. Opening your app…
-          </ThemedText>
+            <LinearGradient
+              colors={[colors.primary + "33", colors.primary + "11"]}
+              style={styles.successRingInner}
+            >
+              <ThemedText style={{ fontSize: 56 }}>✓</ThemedText>
+            </LinearGradient>
+          </Animated.View>
+
+          <Animated.View style={{ opacity: successOpacity, alignItems: "center" }}>
+            <ThemedText
+              variant="title"
+              weight="bold"
+              style={{
+                textAlign: "center",
+                marginTop: 28,
+                color: colors.primary,
+                fontSize: 26,
+              }}
+            >
+              Voice Clone Ready!
+            </ThemedText>
+
+            <ThemedText
+              style={{
+                color: colors.mutedForeground,
+                textAlign: "center",
+                marginTop: 10,
+                lineHeight: 24,
+                fontSize: 15,
+              }}
+            >
+              Your AI coach will now sound exactly like you.{"\n"}
+              Accent corrections will preserve your natural voice.
+            </ThemedText>
+
+            {/* Sample summary */}
+            <View
+              style={[
+                styles.summaryBox,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <View style={styles.summaryRow}>
+                <ThemedText style={{ fontSize: 20 }}>🎤</ThemedText>
+                <View style={{ flex: 1 }}>
+                  <ThemedText weight="semibold">Samples analyzed</ThemedText>
+                  <ThemedText variant="caption" style={{ color: colors.mutedForeground }}>
+                    {samples.length} recordings · {totalSec}s total audio
+                  </ThemedText>
+                </View>
+                <View style={[styles.badge, { backgroundColor: colors.primary + "22" }]}>
+                  <ThemedText style={{ color: colors.primary, fontWeight: "700", fontSize: 12 }}>
+                    ✓ DONE
+                  </ThemedText>
+                </View>
+              </View>
+
+              <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+              {samples.map((s, i) => (
+                <View key={i} style={styles.samplePreviewRow}>
+                  <View style={[styles.sampleNum, { backgroundColor: colors.primary + "22" }]}>
+                    <ThemedText style={{ color: colors.primary, fontSize: 11, fontWeight: "700" }}>
+                      {i + 1}
+                    </ThemedText>
+                  </View>
+                  <ThemedText weight="medium" style={{ flex: 1, fontSize: 14 }}>
+                    Sample {i + 1}
+                  </ThemedText>
+                  <ThemedText variant="caption" style={{ color: colors.primary }}>
+                    {s.durationSec}s recorded
+                  </ThemedText>
+                </View>
+              ))}
+            </View>
+
+            {/* Countdown */}
+            <View style={styles.countdownWrap}>
+              <View
+                style={[
+                  styles.countdownCircle,
+                  { borderColor: colors.primary + "55" },
+                ]}
+              >
+                <ThemedText
+                  weight="bold"
+                  style={{ fontSize: 24, color: colors.primary }}
+                >
+                  {countdown}
+                </ThemedText>
+              </View>
+              <ThemedText
+                variant="caption"
+                style={{ color: colors.mutedForeground, marginTop: 8 }}
+              >
+                Taking you to training in {countdown}s…
+              </ThemedText>
+            </View>
+
+            <GlowButton
+              label="Start Training Now →"
+              variant="primary"
+              onPress={() => router.replace("/(tabs)")}
+              fullWidth
+              size="lg"
+            />
+          </Animated.View>
         </View>
       </ThemedView>
     );
   }
 
-  // ── Creating screen ──────────────────────────────────────────────────────
+  // ── Creating screen ────────────────────────────────────────────────────────
   if (isCreating) {
     return (
       <ThemedView style={[styles.root, { paddingTop: insets.top }]}>
         <View style={styles.centerFull}>
-          <ThemedText style={{ fontSize: 56 }}>⚙️</ThemedText>
+          <View style={styles.creatingRing}>
+            {[0, 1, 2].map((i) => (
+              <Animated.View
+                key={i}
+                style={[
+                  styles.creatingOrb,
+                  {
+                    backgroundColor: colors.primary,
+                    opacity: Animated.add(
+                      Animated.multiply(creatingPulse, 0.7),
+                      new Animated.Value(0.3)
+                    ),
+                    transform: [
+                      {
+                        scale: Animated.add(
+                          Animated.multiply(creatingPulse, 0.3),
+                          new Animated.Value(0.85)
+                        ),
+                      },
+                    ],
+                  },
+                ]}
+              />
+            ))}
+          </View>
+
           <ThemedText
             variant="title"
             weight="bold"
-            style={{ textAlign: "center", marginTop: 20 }}
+            style={{ textAlign: "center", marginTop: 32, fontSize: 22 }}
           >
-            Creating Your Clone…
+            Creating Your Voice Clone…
           </ThemedText>
           <ThemedText
             style={{
               color: colors.mutedForeground,
               textAlign: "center",
-              marginTop: 10,
+              marginTop: 12,
+              lineHeight: 24,
             }}
           >
-            ElevenLabs is analyzing your voice.{"\n"}This takes about 15–30 seconds.
+            ElevenLabs AI is analyzing your voice patterns.{"\n"}
+            This takes about 15–30 seconds.
           </ThemedText>
+
+          <View
+            style={[
+              styles.creatingSteps,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            {[
+              "Uploading voice samples",
+              "Analyzing vocal patterns",
+              "Building your voice model",
+            ].map((step, i) => (
+              <View key={i} style={styles.stepRow}>
+                <Animated.View
+                  style={[
+                    styles.stepDot,
+                    {
+                      backgroundColor: colors.primary,
+                      opacity: Animated.add(
+                        Animated.multiply(creatingPulse, 0.7),
+                        new Animated.Value(0.3)
+                      ),
+                    },
+                  ]}
+                />
+                <ThemedText
+                  style={{ color: colors.mutedForeground, fontSize: 14 }}
+                >
+                  {step}
+                </ThemedText>
+              </View>
+            ))}
+          </View>
         </View>
       </ThemedView>
     );
@@ -285,7 +516,7 @@ export default function VoiceOnboardingScreen() {
 
   return (
     <ThemedView style={[styles.root, { paddingTop: insets.top }]}>
-      {/* Header */}
+      {/* Header — no Skip button, this is required */}
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
         <View style={{ width: 40 }} />
         <View style={{ alignItems: "center" }}>
@@ -296,35 +527,10 @@ export default function VoiceOnboardingScreen() {
             variant="caption"
             style={{ color: colors.mutedForeground, marginTop: 2 }}
           >
-            Takes about 60 seconds
+            Required — takes about 60 seconds
           </ThemedText>
         </View>
-        <TouchableOpacity
-          onPress={() => {
-            Alert.alert(
-              "Skip Voice Setup?",
-              "You can still use the app, but AI coaching will use a default voice instead of yours. You can set this up anytime in Settings.",
-              [
-                { text: "Cancel", style: "cancel" },
-                {
-                  text: "Skip for now",
-                  onPress: async () => {
-                    await AsyncStorage.setItem(VOICE_SKIP_KEY, "1");
-                    router.replace("/(tabs)");
-                  },
-                },
-              ]
-            );
-          }}
-          style={{ width: 40, alignItems: "flex-end" }}
-        >
-          <ThemedText
-            variant="caption"
-            style={{ color: colors.mutedForeground }}
-          >
-            Skip
-          </ThemedText>
-        </TouchableOpacity>
+        <View style={{ width: 40 }} />
       </View>
 
       <ScrollView
@@ -342,7 +548,7 @@ export default function VoiceOnboardingScreen() {
               {
                 backgroundColor: colors.card,
                 borderRadius: colors.radius,
-                borderColor: colors.primary + "44",
+                borderColor: allRecorded ? colors.primary + "66" : colors.primary + "33",
                 borderWidth: 1,
               },
             ]}
@@ -376,7 +582,7 @@ export default function VoiceOnboardingScreen() {
                 <ThemedText weight="medium" style={{ flex: 1 }}>
                   Sample {i + 1} — {s.durationSec}s
                 </ThemedText>
-                {/* Play/stop button */}
+                {/* Play/stop */}
                 <TouchableOpacity
                   onPress={() => (s.playing ? stopSound() : playSample(i))}
                   style={[
@@ -394,20 +600,22 @@ export default function VoiceOnboardingScreen() {
                     color={s.playing ? colors.primary : colors.mutedForeground}
                   />
                 </TouchableOpacity>
-                {/* Delete button */}
-                <TouchableOpacity
-                  onPress={() => deleteSample(i)}
-                  style={[styles.playBtn, { backgroundColor: "#FF444422" }]}
-                >
-                  <Feather name="trash-2" size={14} color="#FF4444" />
-                </TouchableOpacity>
+                {/* Delete — only if not all done yet */}
+                {!allRecorded && (
+                  <TouchableOpacity
+                    onPress={() => deleteSample(i)}
+                    style={[styles.playBtn, { backgroundColor: "#FF444422" }]}
+                  >
+                    <Feather name="trash-2" size={14} color="#FF4444" />
+                  </TouchableOpacity>
+                )}
               </View>
             ))}
           </View>
         )}
 
-        {/* ── All samples done → show CTA ─────────────────────────────── */}
-        {allRecorded && (
+        {/* All samples done — auto-creating banner */}
+        {allRecorded && autoStarting && (
           <LinearGradient
             colors={[colors.primary + "22", colors.primary + "08"]}
             style={[
@@ -435,12 +643,12 @@ export default function VoiceOnboardingScreen() {
                 lineHeight: 22,
               }}
             >
-              Tap the button below to create your AI voice clone and start training.
+              Starting voice clone creation…
             </ThemedText>
           </LinearGradient>
         )}
 
-        {/* ── Current prompt card (visible always, even during recording) ── */}
+        {/* Current prompt card */}
         {!allRecorded && (
           <View
             style={[
@@ -453,7 +661,6 @@ export default function VoiceOnboardingScreen() {
               },
             ]}
           >
-            {/* Prompt header */}
             <View style={styles.promptHeader}>
               <ThemedText
                 variant="caption"
@@ -471,7 +678,6 @@ export default function VoiceOnboardingScreen() {
               </ThemedText>
             </View>
 
-            {/* Divider */}
             <View
               style={[
                 styles.divider,
@@ -479,7 +685,6 @@ export default function VoiceOnboardingScreen() {
               ]}
             />
 
-            {/* The text to read */}
             <ThemedText
               style={{ lineHeight: 28, color: colors.foreground, fontSize: 17 }}
             >
@@ -501,7 +706,7 @@ export default function VoiceOnboardingScreen() {
           </View>
         )}
 
-        {/* ── Mic button ─────────────────────────────────────────────────── */}
+        {/* Mic button */}
         {!allRecorded && (
           <View style={styles.micWrap}>
             <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
@@ -537,22 +742,7 @@ export default function VoiceOnboardingScreen() {
           </View>
         )}
 
-        {/* ── Create clone CTA ────────────────────────────────────────────── */}
-        {samples.length >= 1 && (
-          <GlowButton
-            label={
-              allRecorded
-                ? "Create My Voice Clone →"
-                : `Create Clone Now (${samples.length}/${SAMPLE_PROMPTS.length} samples)`
-            }
-            variant="primary"
-            onPress={createClone}
-            fullWidth
-            size="lg"
-          />
-        )}
-
-        {/* Why this matters (first visit, no samples yet) */}
+        {/* Why this matters */}
         {samples.length === 0 && !isRecording && (
           <View
             style={[
@@ -599,7 +789,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    padding: 40,
+    padding: 28,
   },
   header: {
     flexDirection: "row",
@@ -650,4 +840,80 @@ const styles = StyleSheet.create({
   },
   infoBox: { padding: 18, gap: 12 },
   stepRow: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  // Success screen
+  successRing: {
+    width: 140,
+    height: 140,
+    borderRadius: 70,
+    borderWidth: 3,
+    overflow: "hidden",
+  },
+  successRingInner: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  summaryBox: {
+    width: "100%",
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 16,
+    marginTop: 24,
+    gap: 0,
+  },
+  summaryRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginBottom: 12,
+  },
+  badge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 20,
+  },
+  samplePreviewRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingVertical: 6,
+  },
+  countdownWrap: {
+    alignItems: "center",
+    marginTop: 20,
+    marginBottom: 16,
+  },
+  countdownCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  // Creating screen
+  creatingRing: {
+    flexDirection: "row",
+    gap: 14,
+    alignItems: "center",
+  },
+  creatingOrb: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+  },
+  creatingSteps: {
+    width: "100%",
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 16,
+    marginTop: 28,
+    gap: 14,
+  },
+  stepDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginTop: 3,
+  },
 });
