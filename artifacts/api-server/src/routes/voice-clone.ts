@@ -1,10 +1,20 @@
 import { Router, type IRouter } from "express";
 import { ReplitConnectors } from "@replit/connectors-sdk";
 import multer from "multer";
+import ffmpeg from "fluent-ffmpeg";
+import * as fs from "fs";
+import * as path from "path";
+import * as os from "os";
 import { db } from "@workspace/db";
 import { usersTable } from "@workspace/db/schema";
 import { eq } from "drizzle-orm";
 import { requireAuth } from "../middlewares/auth";
+
+// Use system ffmpeg binary
+ffmpeg.setFfmpegPath(
+  process.env["FFMPEG_PATH"] ??
+  "/nix/store/x5hwjkyng8385q1pqhz8wyqkq0izmhpi-replit-runtime-path/bin/ffmpeg"
+);
 
 const router: IRouter = Router();
 const upload = multer({
@@ -14,8 +24,25 @@ const upload = multer({
 
 router.use(requireAuth);
 
+/** Compress a buffer to mp3 @ 32kbps mono 16kHz — tiny enough for the proxy */
+function compressToMp3(inputPath: string, outputPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    ffmpeg(inputPath)
+      .audioChannels(1)
+      .audioFrequency(16000)
+      .audioBitrate("32k")
+      .toFormat("mp3")
+      .on("end", () => resolve())
+      .on("error", (err) => reject(err))
+      .save(outputPath);
+  });
+}
+
 // Create or replace the user's personal voice clone
 router.post("/create", upload.array("samples", 10), async (req, res) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pronounce-clone-"));
+  const tmpPaths: string[] = [];
+
   try {
     const files = req.files as Express.Multer.File[] | undefined;
     if (!files || files.length === 0) {
@@ -47,7 +74,7 @@ router.post("/create", upload.array("samples", 10), async (req, res) => {
       }
     }
 
-    // Build multipart form for ElevenLabs Instant Voice Cloning
+    // Compress each sample with ffmpeg → mp3 @ 32kbps/16kHz/mono
     const formData = new FormData();
     formData.append("name", `ProNounce_${user.displayName.replace(/\s+/g, "_")}_${Date.now()}`);
     formData.append(
@@ -56,11 +83,27 @@ router.post("/create", upload.array("samples", 10), async (req, res) => {
     );
     formData.append("labels", JSON.stringify({ app: "ProNounce", userId: user.id }));
 
-    for (const file of files) {
-      const blob = new Blob([new Uint8Array(file.buffer)], {
-        type: file.mimetype || "audio/mpeg",
-      });
-      formData.append("files", blob, file.originalname || `sample_${Date.now()}.mp3`);
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const ext = file.originalname?.split(".").pop() || "webm";
+      const rawPath = path.join(tmpDir, `raw_${i}.${ext}`);
+      const mp3Path = path.join(tmpDir, `sample_${i}.mp3`);
+      tmpPaths.push(rawPath, mp3Path);
+
+      // Write raw upload to disk
+      fs.writeFileSync(rawPath, file.buffer);
+
+      // Compress to small mp3
+      await compressToMp3(rawPath, mp3Path);
+
+      const mp3Buffer = fs.readFileSync(mp3Path);
+      const blob = new Blob([mp3Buffer], { type: "audio/mpeg" });
+      formData.append("files", blob, `sample_${i}.mp3`);
+
+      req.log.info(
+        { raw: file.buffer.length, compressed: mp3Buffer.length },
+        `Sample ${i + 1} compressed`
+      );
     }
 
     const response = await connectors.proxy("elevenlabs", "/v1/voices/add", {
@@ -87,6 +130,12 @@ router.post("/create", upload.array("samples", 10), async (req, res) => {
   } catch (err) {
     req.log.error({ err }, "Voice clone create error");
     res.status(500).json({ error: "Internal server error" });
+  } finally {
+    // Clean up temp files
+    for (const p of tmpPaths) {
+      try { fs.unlinkSync(p); } catch {}
+    }
+    try { fs.rmdirSync(tmpDir); } catch {}
   }
 });
 
