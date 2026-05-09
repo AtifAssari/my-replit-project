@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   Animated,
   Easing,
+  Platform,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
@@ -153,11 +154,19 @@ export default function VoiceCloneScreen() {
     try {
       const formData = new FormData();
       for (let i = 0; i < samples.length; i++) {
-        formData.append("samples", {
-          uri: samples[i].uri,
-          name: `sample_${i}.m4a`,
-          type: "audio/m4a",
-        } as any);
+        const uri = samples[i].uri;
+        if (Platform.OS === "web") {
+          // On web, Audio.Recording returns a blob URL — fetch the actual Blob
+          const blobResp = await fetch(uri);
+          const blob = await blobResp.blob();
+          formData.append("samples", blob, `sample_${i}.webm`);
+        } else {
+          formData.append("samples", {
+            uri,
+            name: `sample_${i}.m4a`,
+            type: "audio/m4a",
+          } as any);
+        }
       }
 
       const resp = await fetch(`${API_BASE}/voice-clone/create`, {
